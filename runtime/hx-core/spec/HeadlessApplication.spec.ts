@@ -4,10 +4,11 @@ import { LiteralBindingValueSource } from "../src/bindings/LiteralBindingValueSo
 import { ConverterProvider } from "../src/converters/ConverterProvider"
 import { StateBindingValueSource } from "../src/state/StateBindingValueSource"
 import { StateManager } from "../src/state/StateManager"
+import { StyleManager } from "../src/styling/StyleManager"
 import type { IApplicationBootstrap, IComponentDriver, IScheduler, IStyleDriver, IThemeDriver } from "@heleonix/hx-core"
 import type { IBindingExpression, IDimension, IThemeDefinition } from "@heleonix/hx-language"
 
-const calls = { start: 0, stop: 0, rootHost: 0, tokens: 0 }
+const calls = { start: 0, stop: 0, rootHost: 0, themes: 0 }
 
 class StubRuntime extends ApplicationRuntime {
   public get componentDriver(): IComponentDriver {
@@ -22,10 +23,9 @@ class StubRuntime extends ApplicationRuntime {
 
   public get themeDriver(): IThemeDriver {
     return {
-      applyTokens: () => {
-        calls.tokens += 1
+      apply: () => {
+        calls.themes += 1
       },
-      applyArtifacts: () => {},
     }
   }
 
@@ -33,12 +33,12 @@ class StubRuntime extends ApplicationRuntime {
     return {
       insertRule: () => {},
       remove: () => {},
-      effectFor: () => ({}) as never,
+      createEffect: () => ({}) as never,
     }
   }
 
   public get scheduler(): IScheduler {
-    return { scheduleCompute: () => {}, scheduleCommit: () => {} }
+    return { scheduleCompute: () => {}, scheduleCommit: () => {}, hold: () => ({ dispose: () => {} }) }
   }
 
   public override start(): void {
@@ -55,14 +55,14 @@ class TestApplication extends Application {
     super("TestApplication", { ...bootstrap, runtime: StubRuntime })
   }
 
-  public switchDimension(diff: IDimension): void {
-    this.dimensions.update(diff)
+  public switchDimension(diff: IDimension): Promise<void> {
+    return this.dimensions.update(diff)
   }
 }
 
 class ThemeSource extends DefinitionSource<IThemeDefinition> {
   public loadDefinitions(): Promise<readonly IThemeDefinition[]> {
-    return Promise.resolve([{ name: "", dimension: {}, groups: { Spacing: { xs: "4px" } } }])
+    return Promise.resolve([{ name: "", dimension: {}, tokens: { Spacing: { xs: "4px" } } }])
   }
 }
 
@@ -73,7 +73,7 @@ const themeBootstrap = {
 
 const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve))
 
-const definitionLoadersOf = (app: Application): readonly unknown[] =>
+const collectDefinitionLoaders = (app: Application): readonly unknown[] =>
   (app as unknown as { clearables: readonly unknown[] }).clearables.filter(
     (clearable) => clearable instanceof DefinitionLoader,
   )
@@ -83,7 +83,7 @@ describe("application without component, dictionary and config definitions", () 
     calls.start = 0
     calls.stop = 0
     calls.rootHost = 0
-    calls.tokens = 0
+    calls.themes = 0
   })
 
   it("then constructs, so the three definition sections are optional", () => {
@@ -91,7 +91,7 @@ describe("application without component, dictionary and config definitions", () 
   })
 
   it("then builds no definition providers, so it has no components, no dictionaries and no configs", () => {
-    expect(definitionLoadersOf(new TestApplication())).toEqual([])
+    expect(collectDefinitionLoaders(new TestApplication())).toEqual([])
   })
 
   it("then builds one provider per bootstrapped section, so only what is asked for exists", () => {
@@ -101,7 +101,7 @@ describe("application without component, dictionary and config definitions", () 
       configDefinition: { sources: [] },
     })
 
-    expect(definitionLoadersOf(app).length).toBe(3)
+    expect(collectDefinitionLoaders(app).length).toBe(3)
   })
 
   it("then resolves a config or dictionary binding to undefined rather than demanding a definition", async () => {
@@ -138,33 +138,21 @@ describe("application without component, dictionary and config definitions", () 
     expect(calls.rootHost).toBe(1)
   })
 
-  it("then re-applies the theme on a dimension change while it runs", async () => {
-    const app = new TestApplication(themeBootstrap)
+  it("then builds no theme and no style manager even when their sections are bootstrapped, so it publishes nothing", async () => {
+    const app = new TestApplication({ ...themeBootstrap, styleDefinition: { sources: [] } })
+    const graph = app as unknown as { themes?: unknown; clearables: readonly unknown[] }
+
+    expect(graph.themes).toBeUndefined()
+    expect(graph.clearables.some((clearable) => clearable instanceof StyleManager)).toBeFalse()
 
     await app.start()
 
-    expect(calls.tokens).toBe(1)
-
-    app.switchDimension({ culture: "en-US" })
+    await app.switchDimension({ culture: "en-US" })
 
     await settle()
 
-    expect(calls.tokens).toBe(2)
+    expect(calls.themes).toBe(0)
 
     app.stop()
-  })
-
-  it("then leaves the theme alone on a dimension change while stopped, so nothing is published into a host it no longer owns", async () => {
-    const app = new TestApplication(themeBootstrap)
-
-    await app.start()
-
-    app.stop()
-
-    app.switchDimension({ culture: "en-US" })
-
-    await settle()
-
-    expect(calls.tokens).toBe(1)
   })
 })

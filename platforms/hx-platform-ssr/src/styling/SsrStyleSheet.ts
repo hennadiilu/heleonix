@@ -9,7 +9,7 @@ export class SsrStyleSheet {
     this.rules.delete(key)
   }
 
-  public css(): string {
+  public renderCss(): string {
     return [...this.rules.values()].join("\n")
   }
 }

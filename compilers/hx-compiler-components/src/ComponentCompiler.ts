@@ -17,8 +17,8 @@ import {
   isBindingExpression,
   parseBindingExpression,
   parseDocComment,
-  soleExpression,
-  stringLiteralExpression,
+  parseSoleExpression,
+  createStringLiteralExpression,
   type IBindingExpression,
   type IComponentHeader,
   type IComponentOverride,
@@ -130,7 +130,7 @@ function compileChildren(nodes: IXmlNode[]): IComponentUsage[] {
         continue
       }
 
-      result.push(createContentUsage(contentBinding(raw)))
+      result.push(createContentUsage(compileContentBinding(raw)))
 
       continue
     }
@@ -190,24 +190,24 @@ function collectProperties(element: IXmlElement, overrides: IComponentOverride[]
     const target = getOverrideTarget(attrName)
 
     if (target !== undefined) {
-      addOverride(overrides, element.tag, target, overrideFromValue(target, attribute))
+      addOverride(overrides, element.tag, target, compileOverrideValue(target, attribute))
 
       continue
     }
 
-    properties.push({ name: attrName, binding: attributeBinding(attrName, attribute) })
+    properties.push({ name: attrName, binding: compileAttributeBinding(attrName, attribute) })
   }
 
   return properties
 }
 
-function attributeBinding(name: string, attribute: IXmlAttributeValue): IBindingExpression {
+function compileAttributeBinding(name: string, attribute: IXmlAttributeValue): IBindingExpression {
   if (attribute.kind === "flag") {
     return parseBindingExpression(TRUE_LITERAL)
   }
 
   if (attribute.kind === "literal") {
-    return stringLiteralExpression(attribute.value)
+    return createStringLiteralExpression(attribute.value)
   }
 
   const expression = attribute.value.trim()
@@ -219,11 +219,11 @@ function attributeBinding(name: string, attribute: IXmlAttributeValue): IBinding
   return parseBindingExpression(expression)
 }
 
-function contentBinding(raw: string): IBindingExpression {
-  const expression = soleExpression(raw)
+function compileContentBinding(raw: string): IBindingExpression {
+  const expression = parseSoleExpression(raw)
 
   if (expression === undefined) {
-    return stringLiteralExpression(raw)
+    return createStringLiteralExpression(raw)
   }
 
   const trimmed = expression.text.trim()
@@ -244,7 +244,7 @@ function compileElementChildren(element: IXmlElement, overrides: IComponentOverr
       const target = getOverrideTarget(child.tag)
 
       if (target !== undefined) {
-        addOverride(overrides, element.tag, target, overrideFromElement(target, child))
+        addOverride(overrides, element.tag, target, compileOverrideElement(target, child))
 
         continue
       }
@@ -264,13 +264,13 @@ function compileElementChildren(element: IXmlElement, overrides: IComponentOverr
   }
 
   if (textParts.length > 0) {
-    return [createContentUsage(contentBinding(textParts.join(" ")))]
+    return [createContentUsage(compileContentBinding(textParts.join(" ")))]
   }
 
   return childElements.map(compileUsage)
 }
 
-function overrideFromValue(target: string, attribute: IXmlAttributeValue): IComponentOverride {
+function compileOverrideValue(target: string, attribute: IXmlAttributeValue): IComponentOverride {
   validateTarget(target)
 
   if (attribute.kind === "flag") {
@@ -284,7 +284,7 @@ function overrideFromValue(target: string, attribute: IXmlAttributeValue): IComp
   }
 
   if (attribute.kind === "literal") {
-    return { target, binding: stringLiteralExpression(value) }
+    return { target, binding: createStringLiteralExpression(value) }
   }
 
   if (!isBindingExpression(value)) {
@@ -294,7 +294,7 @@ function overrideFromValue(target: string, attribute: IXmlAttributeValue): IComp
   return { target, binding: parseBindingExpression(value) }
 }
 
-function overrideFromElement(target: string, element: IXmlElement): IComponentOverride {
+function compileOverrideElement(target: string, element: IXmlElement): IComponentOverride {
   validateTarget(target)
 
   for (const attrName in element.attributes) {

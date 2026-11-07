@@ -43,12 +43,12 @@ export function composeSelector(className: string, conditions: readonly StyleCon
 
 function pseudoToCss(pseudo: string): string {
   const open = pseudo.indexOf("(")
-  const slug = kebab(open < 0 ? pseudo : pseudo.slice(0, open))
+  const slug = toKebabCase(open < 0 ? pseudo : pseudo.slice(0, open))
   const arg = open < 0 ? "" : pseudo.slice(open)
 
   return `${PSEUDO_ELEMENTS.has(slug) ? "::" : ":"}${slug}${arg}`
 }
 
-function kebab(name: string): string {
+function toKebabCase(name: string): string {
   return name.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase()
 }

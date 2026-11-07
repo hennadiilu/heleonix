@@ -1,4 +1,4 @@
-import type { DimensionUsage, IComponentDefinition } from "@heleonix/hx-language"
+import type { DimensionUsage, IComponentDefinition, IDimension } from "@heleonix/hx-language"
 import { DefinitionLoader } from "../definitions/DefinitionLoader"
 
 export class ComponentDefinitionLoader extends DefinitionLoader<IComponentDefinition> {
@@ -6,9 +6,10 @@ export class ComponentDefinitionLoader extends DefinitionLoader<IComponentDefini
 
   protected override mergeMatches(
     definitions: readonly IComponentDefinition[],
+    dimension: IDimension,
     base?: IComponentDefinition,
   ): IComponentDefinition | undefined {
-    return super.mergeMatches([...definitions].reverse(), base)
+    return super.mergeMatches([...definitions].reverse(), dimension, base)
   }
 
   protected mergeDeeply(

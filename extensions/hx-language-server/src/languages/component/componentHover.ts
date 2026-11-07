@@ -4,19 +4,19 @@ import {
   getOverrideTarget,
   isBindingExpression,
   parseBindingExpression,
-  soleExpression,
+  parseSoleExpression,
 } from "@heleonix/hx-language"
 import { IXmlAttribute, IXmlScan } from "@heleonix/hx-compiler-core"
 import type { IComponentInfo } from "@heleonix/hx-analyzer"
 import { Hover, Position } from "vscode-languageserver"
 import { TextDocument } from "vscode-languageserver-textdocument"
 import { DefinitionIndex } from "../../index/DefinitionIndex"
-import { markdownHover } from "../../lsp/markdownHover"
+import { createMarkdownHover } from "../../lsp/createMarkdownHover"
 import { renderDocs } from "../../lsp/renderDocs"
-import { byName, componentDocs, memberOf, memberSummary, memberType } from "./componentInfoLookup"
-import { headSegment } from "../../references/headSegment"
+import { indexByName, getComponentDocs, findMember, getMemberSummary, formatMemberType } from "./componentInfoLookup"
+import { extractHeadSegment } from "../../references/extractHeadSegment"
 import { splitComponentPrefix } from "../../references/splitComponentPrefix"
-import { referenceHover } from "../../references/referenceHover"
+import { hoverEntryReference } from "../../references/hoverEntryReference"
 
 export function hoverComponent(
   doc: TextDocument,
@@ -26,12 +26,12 @@ export function hoverComponent(
   components: readonly IComponentInfo[],
 ): Hover | null {
   const offset = doc.offsetAt(position)
-  const registry = byName(components)
+  const registry = indexByName(components)
 
   for (const tag of scan.tags) {
     if (offset >= tag.nameStart && offset <= tag.nameEnd) {
-      const docs = componentDocs(registry.get(tag.name))
-      return docs ? markdownHover(doc, tag.nameStart, tag.nameEnd, renderDocs(`<${tag.name}>`, docs)) : null
+      const docs = getComponentDocs(registry.get(tag.name))
+      return docs ? createMarkdownHover(doc, tag.nameStart, tag.nameEnd, renderDocs(`<${tag.name}>`, docs)) : null
     }
 
     if (tag.closing) {
@@ -44,7 +44,7 @@ export function hoverComponent(
 
       if (attr.name && attr.name !== NAME_ATTRIBUTE && offset >= attr.nameStart && offset <= attr.nameEnd) {
         // The `Component` keyword itself carries no docs; only its value does.
-        return isOverride ? null : attributeHover(doc, tag.name, attr, index, registry)
+        return isOverride ? null : hoverAttribute(doc, tag.name, attr, index, registry)
       }
 
       if (
@@ -57,21 +57,27 @@ export function hoverComponent(
         const end = attr.valueEnd ?? attr.valueStart
 
         if (isOverride) {
-          return overrideValueHover(doc, attr.kind === "expression", attr.value, attr.valueStart, end, index)
+          return hoverOverrideValue(doc, attr.kind === "expression", attr.value, attr.valueStart, end, index)
         }
 
         // Quoted text is a static string - it points at nothing to describe.
-        return attr.kind === "expression" ? referenceHover(doc, attr.value, attr.valueStart, end, index) : null
+        return attr.kind === "expression" ? hoverEntryReference(doc, attr.value, attr.valueStart, end, index) : null
       }
     }
   }
 
   for (const text of scan.texts) {
     if (offset >= text.start && offset <= text.end) {
-      const expression = soleExpression(text.value)
+      const expression = parseSoleExpression(text.value)
 
       return expression
-        ? referenceHover(doc, expression.text.trim(), text.start + expression.start, text.start + expression.end, index)
+        ? hoverEntryReference(
+            doc,
+            expression.text.trim(),
+            text.start + expression.start,
+            text.start + expression.end,
+            index,
+          )
         : null
     }
   }
@@ -79,7 +85,7 @@ export function hoverComponent(
   return null
 }
 
-function attributeHover(
+function hoverAttribute(
   doc: TextDocument,
   tagName: string,
   attr: IXmlAttribute,
@@ -87,7 +93,7 @@ function attributeHover(
   registry: Map<string, IComponentInfo>,
 ): Hover | null {
   const { prefix, path } = splitComponentPrefix(attr.name)
-  const head = headSegment(path)
+  const head = extractHeadSegment(path)
 
   if (!head) {
     return null
@@ -96,20 +102,20 @@ function attributeHover(
   const segments = prefix ? prefix.split(COMPONENT_NAME_SEGMENT_SEPARATOR).filter(Boolean) : []
 
   for (const target of index.resolveControlChain([tagName], segments)) {
-    const member = memberOf(registry, target, path) ?? memberOf(registry, target, head)
+    const member = findMember(registry, target, path) ?? findMember(registry, target, head)
 
     if (member) {
-      const summary = memberSummary(member)
-      const signature = `**\`${member.name}${member.optional ? "?" : ""}: ${memberType(member)}\`**`
+      const summary = getMemberSummary(member)
+      const signature = `**\`${member.name}${member.optional ? "?" : ""}: ${formatMemberType(member)}\`**`
 
-      return markdownHover(doc, attr.nameStart, attr.nameEnd, summary ? `${signature}\n\n${summary}` : signature)
+      return createMarkdownHover(doc, attr.nameStart, attr.nameEnd, summary ? `${signature}\n\n${summary}` : signature)
     }
   }
 
   return null
 }
 
-function overrideValueHover(
+function hoverOverrideValue(
   doc: TextDocument,
   isExpression: boolean,
   raw: string,
@@ -125,7 +131,7 @@ function overrideValueHover(
 
   // Quoted text names the replacement component directly.
   if (!isExpression) {
-    return componentHover(doc, value, start, end, index)
+    return hoverComponentName(doc, value, start, end, index)
   }
 
   if (!isBindingExpression(value)) {
@@ -135,20 +141,20 @@ function overrideValueHover(
   const expression = parseBindingExpression(value)
 
   if (expression.type === "dictionary" || expression.type === "config") {
-    return referenceHover(doc, raw, start, end, index)
+    return hoverEntryReference(doc, raw, start, end, index)
   }
 
-  return componentHover(doc, expression.value, start, end, index)
+  return hoverComponentName(doc, expression.value, start, end, index)
 }
 
-function componentHover(
+function hoverComponentName(
   doc: TextDocument,
   name: string,
   start: number,
   end: number,
   index: DefinitionIndex,
 ): Hover | null {
-  const docs = index.componentDocs(name)
+  const docs = index.getComponentDocs(name)
 
-  return docs ? markdownHover(doc, start, end, renderDocs(`<${name}>`, docs)) : null
+  return docs ? createMarkdownHover(doc, start, end, renderDocs(`<${name}>`, docs)) : null
 }

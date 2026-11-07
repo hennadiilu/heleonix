@@ -1,5 +1,5 @@
 export interface IStyleVariable {
-  readonly name: string
+  readonly id: string
 
   readonly text: boolean
 }

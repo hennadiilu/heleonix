@@ -8,12 +8,12 @@ import { ThemeManager } from "../../src/theming/ThemeManager"
 import { ConverterProvider } from "../../src/converters/ConverterProvider"
 import { DimensionManager } from "../../src/dimensions/DimensionManager"
 import { DefinitionSource, ThemeDefinitionLoader } from "@heleonix/hx-core"
-import type { Component, IState, IStyleDriver, StyleDefinitionLoader } from "@heleonix/hx-core"
+import type { Component, IState, IStyleDriver, ITheme, StyleDefinitionLoader } from "@heleonix/hx-core"
 import type { IStyleDefinition, IThemeDefinition } from "@heleonix/hx-language"
 
 const components = new Map<string, Component>()
 
-export function cmp(fqName: string): Component {
+export function getComponent(fqName: string): Component {
   let component = components.get(fqName)
 
   if (!component) {
@@ -32,7 +32,7 @@ export interface FakeComponent {
   parent?: FakeComponent
 }
 
-export function componentTree(tag: string, name?: string, parent?: FakeComponent): FakeComponent {
+export function createComponentTree(tag: string, name?: string, parent?: FakeComponent): FakeComponent {
   const component: FakeComponent = {
     fqName: parent ? `${parent.fqName}.${tag}` : (name ?? tag),
     definition: { tag },
@@ -81,7 +81,7 @@ export class FakeState {
 
   public emitEvent(): void {}
 
-  public subscriberCount(name: string): number {
+  public countSubscribers(name: string): number {
     return (this.handlers.get(name) ?? []).length
   }
 
@@ -115,15 +115,23 @@ export class FakeDefinitionLoader {
 }
 
 class ThemeSource extends DefinitionSource<IThemeDefinition> {
-  public groups: IThemeDefinition["groups"] = {}
+  public tokens: IThemeDefinition["tokens"] = {}
+
+  public keyframes: IThemeDefinition["keyframes"]
+
+  public counterStyles: IThemeDefinition["counterStyles"]
 
   public loadDefinitions(): Promise<readonly IThemeDefinition[]> {
-    return Promise.resolve([{ name: "", dimension: {}, groups: this.groups }])
+    return Promise.resolve([
+      { name: "", dimension: {}, tokens: this.tokens, keyframes: this.keyframes, counterStyles: this.counterStyles },
+    ])
   }
 }
 
 export class FakeTheme {
   public readonly manager: ThemeManager
+
+  public published: ITheme | undefined
 
   private readonly source = new ThemeSource()
 
@@ -131,16 +139,26 @@ export class FakeTheme {
 
   public constructor() {
     this.loader = new ThemeDefinitionLoader(new DimensionManager([]), [this.source])
-    this.manager = new ThemeManager(this.loader, () => ({ applyTokens: () => {}, applyArtifacts: () => {} }))
+    this.manager = new ThemeManager("App", this.loader, () => ({ apply: (theme) => void (this.published = theme) }))
   }
 
-  public set groups(groups: IThemeDefinition["groups"]) {
-    this.source.groups = groups
+  public set tokens(tokens: IThemeDefinition["tokens"]) {
+    this.source.tokens = tokens
+    this.loader.clear()
+  }
+
+  public set keyframes(keyframes: IThemeDefinition["keyframes"]) {
+    this.source.keyframes = keyframes
+    this.loader.clear()
+  }
+
+  public set counterStyles(counterStyles: IThemeDefinition["counterStyles"]) {
+    this.source.counterStyles = counterStyles
     this.loader.clear()
   }
 }
 
-export function entrySource(type: "dictionary" | "config", entries: Record<string, string>): IBindingValueSource {
+export function createEntrySource(type: "dictionary" | "config", entries: Record<string, string>): IBindingValueSource {
   return { type, get: (path: string) => Promise.resolve(entries[path]) }
 }
 
@@ -153,7 +171,7 @@ export interface ManagerParts {
   qualifiers?: QualifierProvider
 }
 
-export function managerWith(parts: ManagerParts): StyleManager {
+export function createStyleManager(parts: ManagerParts): StyleManager {
   const state = (parts.state ?? new FakeState()).asState()
 
   return new StyleManager(

@@ -1,11 +1,10 @@
-import { styleVariableName } from "@heleonix/hx-core"
 import type { Component, IStyleRule, IStyleVariable } from "@heleonix/hx-core"
-import { composeKeyframes, composeRule } from "@heleonix/hx-platform-web"
+import { composeKeyframes, composeRule, formatCssVariableProperty } from "@heleonix/hx-platform-web"
 import { SsrElementState, SsrStyleDriver, SsrStyleEffect, renderElementAttributes } from "@heleonix/hx-platform-ssr"
 
 const components = new Map<string, Component>()
 
-function cmp(fqName: string): Component {
+function getComponent(fqName: string): Component {
   let component = components.get(fqName)
 
   if (!component) {
@@ -22,17 +21,17 @@ describe("SsrStyleEffect + renderElementAttributes", () => {
     const effect = new SsrStyleEffect(state)
 
     effect.addClass("hx-a")
-    effect.setVariable({ name: "hx--some-prop", text: false }, "5")
+    effect.setVariable({ id: "hx-p", text: false }, "5")
     effect.setProperty("color", "red")
     effect.setAttribute("data-hx-1a2b", "")
 
-    expect(renderElementAttributes(state)).toBe('class="hx-a" style="--hx--some-prop: 5; color: red" data-hx-1a2b=""')
+    expect(renderElementAttributes(state)).toBe('class="hx-a" style="--hx-p: 5; color: red" data-hx-1a2b=""')
   })
 
   it("then drops removed classes and variables symmetrically", () => {
     const state = new SsrElementState()
     const effect = new SsrStyleEffect(state)
-    const variable = { name: "hx--p", text: false }
+    const variable = { id: "hx-p", text: false }
 
     effect.addClass("hx-a")
     effect.removeClass("hx-a")
@@ -50,32 +49,32 @@ describe("SsrStyleDriver", () => {
 
     driver.insertRule(rule)
 
-    expect(driver.css()).toBe(composeRule(rule))
+    expect(driver.renderCss()).toBe(composeRule(rule))
   })
 
   it("then writes keyframes like the web and removes any entry by its id", () => {
     const driver = new SsrStyleDriver()
     const frames = { "50%": { transform: "scale(1.1)" } }
 
-    driver.insertKeyframes("hx-Button-pulse-1", frames)
-    driver.insertRule({ id: "hx-a", conditions: [], declarations: { "animation-name": "hx-Button-pulse-1" } })
-    expect(driver.css()).toContain(composeKeyframes("hx-Button-pulse-1", frames))
+    driver.insertKeyframes("hx-k1", frames)
+    driver.insertRule({ id: "hx-a", conditions: [], declarations: { "animation-name": "hx-k1" } })
+    expect(driver.renderCss()).toContain(composeKeyframes("hx-k1", frames))
 
-    driver.remove("hx-Button-pulse-1")
+    driver.remove("hx-k1")
     driver.remove("hx-a")
-    expect(driver.css()).toBe("")
+    expect(driver.renderCss()).toBe("")
   })
 })
 
 function render(): { css: string; attrs: string } {
   const driver = new SsrStyleDriver()
-  const effect = driver.effectFor(cmp("A"))
+  const effect = driver.createEffect(getComponent("A"))
 
-  driver.insertRule({ id: "hx-a", conditions: [], declarations: { color: "red", width: "{size}px" } })
+  driver.insertRule({ id: "hx-a", conditions: [], declarations: { color: "red", width: "{hx-size}px" } })
   effect.addClass("hx-a")
-  effect.setVariable({ name: styleVariableName("size", false), text: false }, "5")
+  effect.setVariable({ id: "hx-size", text: false }, "5")
 
-  return { css: driver.css(), attrs: renderElementAttributes(driver.stateFor(cmp("A"))) }
+  return { css: driver.renderCss(), attrs: renderElementAttributes(driver.getState(getComponent("A"))) }
 }
 
 describe("SSR rendering of a composed style", () => {
@@ -86,33 +85,33 @@ describe("SSR rendering of a composed style", () => {
   it("then emits the class and the {prop} value as the inline variable the rule reads", () => {
     const { css, attrs } = render()
 
-    expect(css).toBe(".hx-a { color: red; width: calc(var(--hx--size) * 1px); }")
-    expect(attrs).toBe('class="hx-a" style="--hx--size: 5"')
+    expect(css).toBe(".hx-a { color: red; width: calc(var(--hx-size) * 1px); }")
+    expect(attrs).toBe('class="hx-a" style="--hx-size: 5"')
   })
 })
 
 describe("SSR dictionary and config values in declarations", () => {
   it("then renders a quoted dictionary entry as an escaped text variable and a config entry as a raw one", () => {
     const driver = new SsrStyleDriver()
-    const effect = driver.effectFor(cmp("C"))
-    const title: IStyleVariable = { name: styleVariableName("@Labels.title", true), text: true }
-    const gap: IStyleVariable = { name: styleVariableName("#Layout.gap", false), text: false }
+    const effect = driver.createEffect(getComponent("C"))
+    const title: IStyleVariable = { id: "hx-title", text: true }
+    const gap: IStyleVariable = { id: "hx-gap", text: false }
 
     driver.insertRule({
       id: "hx-c",
       conditions: [],
-      declarations: { content: "'{@Labels.title}'", gap: "{#Layout.gap}px" },
+      declarations: { content: "'{hx-title}'", gap: "{hx-gap}px" },
     })
     effect.addClass("hx-c")
     effect.setVariable(title, 'Say "hi" <b>')
     effect.setVariable(gap, "8")
 
-    const text = `--${title.name}`
-    const raw = `--${gap.name}`
+    const text = formatCssVariableProperty(title.id)
+    const raw = formatCssVariableProperty(gap.id)
 
-    expect(driver.css()).toContain(`content: var(${text})`)
-    expect(driver.css()).toContain(`gap: calc(var(${raw}) * 1px)`)
-    expect(renderElementAttributes(driver.stateFor(cmp("C")))).toContain(
+    expect(driver.renderCss()).toContain(`content: var(${text})`)
+    expect(driver.renderCss()).toContain(`gap: calc(var(${raw}) * 1px)`)
+    expect(renderElementAttributes(driver.getState(getComponent("C")))).toContain(
       `${text}: &quot;Say \\&quot;hi\\&quot; &lt;b&gt;&quot;; ${raw}: 8`,
     )
   })
@@ -138,8 +137,8 @@ describe("SSR media queries", () => {
       declarations: { color: "red" },
     })
 
-    expect(driver.css()).toContain("@media (max-width:600px) {")
-    expect(driver.css()).not.toContain("var(")
+    expect(driver.renderCss()).toContain("@media (max-width:600px) {")
+    expect(driver.renderCss()).not.toContain("var(")
   })
 
   it("then disables the rule rather than let a resolved value escape into the stylesheet", () => {
@@ -151,7 +150,7 @@ describe("SSR media queries", () => {
       declarations: { color: "red" },
     })
 
-    expect(driver.css()).toContain("@media not all {")
-    expect(driver.css()).not.toContain("body {")
+    expect(driver.renderCss()).toContain("@media not all {")
+    expect(driver.renderCss()).not.toContain("body {")
   })
 })

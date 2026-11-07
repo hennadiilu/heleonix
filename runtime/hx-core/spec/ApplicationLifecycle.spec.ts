@@ -103,14 +103,14 @@ describe("restart teardown", () => {
         undefined,
       )
 
-      const counterOf = (): number =>
+      const readCounter = (): number =>
         (manager as unknown as { anonymousComponentCounter: number }).anonymousComponentCounter
 
       ;(manager as unknown as { anonymousComponentCounter: number }).anonymousComponentCounter = 7
 
       manager.clear()
 
-      expect(counterOf()).toBe(0)
+      expect(readCounter()).toBe(0)
     })
   })
 

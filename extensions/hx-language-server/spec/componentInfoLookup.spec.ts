@@ -1,11 +1,11 @@
 import type { IComponentInfo } from "@heleonix/hx-analyzer"
 import {
-  byName,
-  componentDocs,
-  componentSummary,
-  memberOf,
-  memberSummary,
-  memberType,
+  indexByName,
+  getComponentDocs,
+  getComponentSummary,
+  findMember,
+  getMemberSummary,
+  formatMemberType,
 } from "../src/languages/component/componentInfoLookup"
 
 const button: IComponentInfo = {
@@ -36,36 +36,36 @@ const greeting: IComponentInfo = {
 
 describe("componentInfoLookup", () => {
   describe("given the analyzer's component contracts", () => {
-    const index = byName([button, greeting])
+    const index = indexByName([button, greeting])
 
     describe("when a member is looked up on a tag", () => {
       it("then resolves the member", () => {
-        expect(memberOf(index, "button", "type")?.kind).toBe("enum")
-        expect(memberOf(index, "button", "missing")).toBeUndefined()
+        expect(findMember(index, "button", "type")?.kind).toBe("enum")
+        expect(findMember(index, "button", "missing")).toBeUndefined()
       })
     })
 
     describe("when a component's summary is read from its raw doc comment", () => {
       it("then strips the doc-comment convention to prose", () => {
-        expect(componentSummary(button)).toBe("The button element represents a clickable button.")
-        expect(componentDocs(button)?.summary).toBe("The button element represents a clickable button.")
-        expect(componentSummary(greeting)).toBeUndefined()
+        expect(getComponentSummary(button)).toBe("The button element represents a clickable button.")
+        expect(getComponentDocs(button)?.summary).toBe("The button element represents a clickable button.")
+        expect(getComponentSummary(greeting)).toBeUndefined()
       })
     })
 
     describe("when a member's type is rendered for display", () => {
       it("then shows an enum union or the bare kind", () => {
-        expect(memberType(button.members[0])).toBe("'button' | 'submit' | 'reset'")
-        expect(memberType(button.members[1])).toBe("boolean")
-        expect(memberType(button.members[2])).toBe("unknown")
+        expect(formatMemberType(button.members[0])).toBe("'button' | 'submit' | 'reset'")
+        expect(formatMemberType(button.members[1])).toBe("boolean")
+        expect(formatMemberType(button.members[2])).toBe("unknown")
       })
     })
 
     describe("when a member's summary is read", () => {
       it("then returns its documented prose, or undefined when undocumented", () => {
-        expect(memberSummary(memberOf(index, "button", "id"))).toBe("A unique identifier.")
-        expect(memberSummary(memberOf(index, "button", "type"))).toBeUndefined()
-        expect(memberSummary(memberOf(index, "Greeting", "variant"))).toBe("Visual emphasis.")
+        expect(getMemberSummary(findMember(index, "button", "id"))).toBe("A unique identifier.")
+        expect(getMemberSummary(findMember(index, "button", "type"))).toBeUndefined()
+        expect(getMemberSummary(findMember(index, "Greeting", "variant"))).toBe("Visual emphasis.")
       })
     })
   })

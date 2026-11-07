@@ -13,7 +13,7 @@ export function findWorkspacePackages(
   root: string,
   excludeDirs: ReadonlySet<string> = new Set(["node_modules"]),
 ): string[] | undefined {
-  const patterns = workspacePatterns(root)
+  const patterns = loadWorkspacePatterns(root)
 
   if (!patterns) {
     return undefined
@@ -57,11 +57,11 @@ export function findWorkspacePackages(
   return found
 }
 
-function workspacePatterns(root: string): string[] | undefined {
+function loadWorkspacePatterns(root: string): string[] | undefined {
   const pnpm = readText(path.join(root, "pnpm-workspace.yaml"))
 
   if (pnpm !== undefined) {
-    return yamlList(pnpm, "packages") ?? []
+    return parseYamlList(pnpm, "packages") ?? []
   }
 
   const manifest = readJson(path.join(root, PACKAGE_FILE)) as { workspaces?: unknown } | undefined
@@ -79,7 +79,7 @@ function workspacePatterns(root: string): string[] | undefined {
 
 // The string items of a top-level YAML key, written as a block list (`- "a"`) or
 // a flow list (`[a, "b"]`) - all a workspace manifest needs.
-function yamlList(source: string, key: string): string[] | undefined {
+function parseYamlList(source: string, key: string): string[] | undefined {
   const lines = source.split(/\r?\n/)
   const start = lines.findIndex((line) => new RegExp(`^${key}\\s*:`).test(line))
 

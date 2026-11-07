@@ -4,7 +4,7 @@ import { QualifierProvider } from "../styling/qualifiers/QualifierProvider"
 import { PseudoQualifier } from "../styling/qualifiers/PseudoQualifier"
 import { MediaQualifier } from "../styling/qualifiers/MediaQualifier"
 import { IfQualifier } from "../styling/qualifiers/IfQualifier"
-import { hxNameMap } from "./hxNameMap"
+import { indexByHxName } from "./indexByHxName"
 
 export function composeQualifiers(bootstrap: IApplicationBootstrap): QualifierProvider {
   const byName = new Map<string, StyleQualifier>([
@@ -12,7 +12,7 @@ export function composeQualifiers(bootstrap: IApplicationBootstrap): QualifierPr
     [IfQualifier.hxName, new IfQualifier()],
   ])
 
-  for (const [name, Qualifier] of hxNameMap(bootstrap.qualifiers ?? [])) {
+  for (const [name, Qualifier] of indexByHxName(bootstrap.qualifiers ?? [])) {
     byName.set(name, new Qualifier())
   }
 

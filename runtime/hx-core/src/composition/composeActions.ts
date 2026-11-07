@@ -6,7 +6,7 @@ import type { IDimensionController } from "../dimensions/IDimensionController"
 import type { IActionContext } from "../actions/IActionContext"
 import type { ClearableCollection } from "./ClearableCollection"
 import { ActionProvider } from "../actions/ActionProvider"
-import { hxNameMap } from "./hxNameMap"
+import { indexByHxName } from "./indexByHxName"
 
 export function composeActions(
   bootstrap: IApplicationBootstrap,
@@ -25,5 +25,5 @@ export function composeActions(
     dimensions: deps.dimensions,
   }
 
-  return deps.clearables.add(new ActionProvider(hxNameMap(bootstrap.actions ?? []), context))
+  return deps.clearables.add(new ActionProvider(indexByHxName(bootstrap.actions ?? []), context))
 }

@@ -31,12 +31,20 @@ interface BindingRecord {
   parseHandler?: () => void
 
   writing: boolean
+
+  formats: number
+
+  parses: number
 }
 
 export class Binder implements IBinder, IClearable {
   private readonly records = new Map<FQPropertyName, BindingRecord>()
 
   private readonly edges = new Map<FQPropertyName, FQPropertyName>()
+
+  // A reactive binding whose parameters are still resolving, so a newer bind or
+  // an unbind of the same target cancels it before it subscribes anything.
+  private readonly starting = new Map<FQPropertyName, object>()
 
   private readonly endpointsByTarget = new Map<FQPropertyName, ReadonlySet<FQPropertyName>>()
 
@@ -62,6 +70,7 @@ export class Binder implements IBinder, IClearable {
   public clear(): void {
     this.records.clear()
     this.edges.clear()
+    this.starting.clear()
     this.endpointsByTarget.clear()
     this.endpointCounts.clear()
     this.endpointActivatedEmitter.clear()
@@ -73,7 +82,7 @@ export class Binder implements IBinder, IClearable {
     // registered until the new set replaces them in one diff, so a path both
     // bindings reach - the event a dimension switch keeps - never deactivates
     // in between, not even across the async resolve of the new parameters.
-    this.teardown(targetFQ)
+    this.tearDown(targetFQ)
 
     if (!binding.converters?.length) {
       if (binding.type === "state") {
@@ -91,15 +100,13 @@ export class Binder implements IBinder, IClearable {
   }
 
   public unbind(targetFQ: FQPropertyName): void {
-    this.teardown(targetFQ)
+    this.tearDown(targetFQ)
 
     this.setEndpoints(targetFQ, EMPTY_ENDPOINTS)
   }
 
-  public rebind(targetFQ: FQPropertyName, binding: IBindingExpression, scopeFQ: FQComponentName): void {
-    if (this.evaluator.isDimensionSensitive(binding)) {
-      void this.bind(targetFQ, binding, scopeFQ)
-    }
+  public rebind(targetFQ: FQPropertyName, binding: IBindingExpression, scopeFQ: FQComponentName): MaybePromise<void> {
+    return this.evaluator.isDimensionSensitive(binding) ? this.bind(targetFQ, binding, scopeFQ) : undefined
   }
 
   public getActiveEndpoints(fqComponentName: FQComponentName): readonly string[] {
@@ -108,7 +115,9 @@ export class Binder implements IBinder, IClearable {
     return paths ? [...paths.keys()] : EMPTY_ENDPOINTS
   }
 
-  private teardown(targetFQ: FQPropertyName): void {
+  private tearDown(targetFQ: FQPropertyName): void {
+    this.starting.delete(targetFQ)
+
     const record = this.records.get(targetFQ)
 
     if (record) {
@@ -221,9 +230,19 @@ export class Binder implements IBinder, IClearable {
     binding: IBindingExpression,
     scopeFQ: FQComponentName,
   ): MaybePromise<void> {
-    return thenMaybe(this.evaluator.collectParameters(binding, scopeFQ), (params) =>
-      this.startRecord(this.createRecord(targetFQ, binding, scopeFQ, params)),
-    )
+    const token = {}
+
+    this.starting.set(targetFQ, token)
+
+    return thenMaybe(this.evaluator.collectParameters(binding, scopeFQ), (params) => {
+      if (this.starting.get(targetFQ) !== token) {
+        return
+      }
+
+      this.starting.delete(targetFQ)
+
+      return this.startRecord(this.createRecord(targetFQ, binding, scopeFQ, params))
+    })
   }
 
   private createRecord(
@@ -242,6 +261,8 @@ export class Binder implements IBinder, IClearable {
       sourceFQ,
       skipUndefined: binding.type !== "state" && binding.type !== "literal",
       writing: false,
+      formats: 0,
+      parses: 0,
       formatHandler: () => this.runFormat(record),
       parseHandler: sourceFQ !== undefined ? () => this.runParse(record) : undefined,
     }
@@ -286,15 +307,23 @@ export class Binder implements IBinder, IClearable {
     }
   }
 
+  // Each resolve is numbered, so a slow one - a dictionary of a dimension already
+  // switched away from - cannot overwrite a newer value, and nothing writes once
+  // the binding is gone.
   private format(record: BindingRecord): MaybePromise<void> {
     if (record.writing) {
       return
     }
 
+    const run = ++record.formats
     const value = this.evaluator.resolve(record.binding, record.scopeFQ)
 
     if (isThenable(value)) {
-      return value.then((resolved) => this.writeFormatted(record, resolved))
+      return value.then((resolved) => {
+        if (run === record.formats && this.isLive(record)) {
+          this.writeFormatted(record, resolved)
+        }
+      })
     }
 
     this.writeFormatted(record, value)
@@ -315,13 +344,22 @@ export class Binder implements IBinder, IClearable {
       return
     }
 
+    const run = ++record.parses
     const value = this.evaluator.resolveBack(this.state.getValue(record.targetFQ), record.binding, record.scopeFQ)
 
     if (isThenable(value)) {
-      return value.then((resolved) => this.write(record, sourceFQ, resolved))
+      return value.then((resolved) => {
+        if (run === record.parses && this.isLive(record)) {
+          this.write(record, sourceFQ, resolved)
+        }
+      })
     }
 
     this.write(record, sourceFQ, value)
+  }
+
+  private isLive(record: BindingRecord): boolean {
+    return this.records.get(record.targetFQ) === record
   }
 
   private write(record: BindingRecord, fq: FQPropertyName, value: unknown): void {

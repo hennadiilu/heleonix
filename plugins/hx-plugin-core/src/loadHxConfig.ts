@@ -83,7 +83,7 @@ function readConfig(file: string, chain: readonly string[], reading: IReading): 
     fail(new HeleonixPluginError(Errors.configExtendsCycle, [...chain, file].join(" -> ")))
   }
 
-  const raw = asObject(parseJson(file, reading), file, "the configuration")
+  const raw = expectObject(parseJson(file, reading), file, "the configuration")
   const own = resolveOwn(raw, file, reading)
 
   if (raw.extends === undefined) {
@@ -91,7 +91,7 @@ function readConfig(file: string, chain: readonly string[], reading: IReading): 
   }
 
   if (typeof raw.extends !== "string") {
-    invalid(file, "'extends' must be a string")
+    failInvalid(file, "'extends' must be a string")
   }
 
   const base = readConfig(resolveExtends(raw.extends, file, reading), [...chain, file], reading)
@@ -106,48 +106,51 @@ function resolveOwn(raw: RawConfig, file: string, reading: IReading): IHxConfig 
   const config: IHxConfig = { file }
 
   if (raw.include !== undefined) {
-    config.include = strings(raw.include, "include", file).map((entry) => path.resolve(dir, entry))
+    config.include = expectStrings(raw.include, "include", file).map((entry) => path.resolve(dir, entry))
   }
 
   if (raw.exclude !== undefined) {
-    config.exclude = strings(raw.exclude, "exclude", file).map((entry) =>
+    config.exclude = expectStrings(raw.exclude, "exclude", file).map((entry) =>
       path.isAbsolute(entry) || /[\\/]/.test(entry) ? path.resolve(dir, entry) : entry,
     )
   }
 
   if (raw.dimensions !== undefined) {
-    config.dimensions = dimensionsOf(raw.dimensions, file, reading)
+    config.dimensions = readDimensions(raw.dimensions, file, reading)
   }
 
   if (raw.typescript !== undefined) {
-    const typescript = asObject(raw.typescript, file, "'typescript'")
+    const typescript = expectObject(raw.typescript, file, "'typescript'")
 
     config.typescript = {}
 
     if (typescript.projects !== undefined) {
-      config.typescript.projects = { base: dir, patterns: strings(typescript.projects, "typescript.projects", file) }
+      config.typescript.projects = {
+        base: dir,
+        patterns: expectStrings(typescript.projects, "typescript.projects", file),
+      }
     }
 
     if (typescript.exclude !== undefined) {
-      config.typescript.exclude = { base: dir, patterns: strings(typescript.exclude, "typescript.exclude", file) }
+      config.typescript.exclude = { base: dir, patterns: expectStrings(typescript.exclude, "typescript.exclude", file) }
     }
 
     if (typescript.linkedPackages !== undefined) {
-      config.typescript.linkedPackages = boolean(typescript.linkedPackages, "typescript.linkedPackages", file)
+      config.typescript.linkedPackages = expectBoolean(typescript.linkedPackages, "typescript.linkedPackages", file)
     }
   }
 
   if (raw.diagnostics !== undefined) {
-    const diagnostics = asObject(raw.diagnostics, file, "'diagnostics'")
+    const diagnostics = expectObject(raw.diagnostics, file, "'diagnostics'")
 
     config.diagnostics = {}
 
     if (diagnostics.severity !== undefined) {
-      config.diagnostics.severity = levels(diagnostics.severity, file)
+      config.diagnostics.severity = readLevels(diagnostics.severity, file)
     }
 
     if (diagnostics.failOnWarnings !== undefined) {
-      config.diagnostics.failOnWarnings = boolean(diagnostics.failOnWarnings, "diagnostics.failOnWarnings", file)
+      config.diagnostics.failOnWarnings = expectBoolean(diagnostics.failOnWarnings, "diagnostics.failOnWarnings", file)
     }
   }
 
@@ -205,7 +208,7 @@ function resolveExtends(specifier: string, file: string, reading: IReading): str
   fail(new HeleonixPluginError(Errors.configNotFound, specifier, file))
 }
 
-function dimensionsOf(value: unknown, file: string, reading: IReading): IDimensionDefinition[] {
+function readDimensions(value: unknown, file: string, reading: IReading): IDimensionDefinition[] {
   let source = file
   let definitions = value
 
@@ -226,7 +229,7 @@ function dimensionsOf(value: unknown, file: string, reading: IReading): IDimensi
         (definition as IDimensionDefinition).values.every((entry) => typeof entry === "string"),
     )
   ) {
-    invalid(source, "'dimensions' must be a list of { name, values } definitions")
+    failInvalid(source, "'dimensions' must be a list of { name, values } definitions")
   }
 
   reading.current = file
@@ -234,12 +237,12 @@ function dimensionsOf(value: unknown, file: string, reading: IReading): IDimensi
   return definitions as IDimensionDefinition[]
 }
 
-function levels(value: unknown, file: string): Record<string, DiagnosticLevel> {
-  const severity = asObject(value, file, "'diagnostics.severity'")
+function readLevels(value: unknown, file: string): Record<string, DiagnosticLevel> {
+  const severity = expectObject(value, file, "'diagnostics.severity'")
 
   for (const [code, level] of Object.entries(severity)) {
     if (typeof level !== "string" || !LEVELS.has(level)) {
-      invalid(file, `the level of '${code}' must be one of ${[...LEVELS].join(", ")}`)
+      failInvalid(file, `the level of '${code}' must be one of ${[...LEVELS].join(", ")}`)
     }
   }
 
@@ -255,7 +258,7 @@ function parseJson(file: string, reading: IReading): unknown {
 
   if (source === undefined) {
     reading.missing.push(file)
-    invalid(file, "the file does not exist")
+    failInvalid(file, "the file does not exist")
   }
 
   try {
@@ -268,31 +271,31 @@ function parseJson(file: string, reading: IReading): unknown {
   }
 }
 
-function asObject(value: unknown, file: string, what: string): RawConfig {
+function expectObject(value: unknown, file: string, what: string): RawConfig {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    invalid(file, `${what} must be an object`)
+    failInvalid(file, `${what} must be an object`)
   }
 
   return value as RawConfig
 }
 
-function strings(value: unknown, key: string, file: string): string[] {
+function expectStrings(value: unknown, key: string, file: string): string[] {
   if (!Array.isArray(value) || !value.every((entry) => typeof entry === "string")) {
-    invalid(file, `'${key}' must be a list of strings`)
+    failInvalid(file, `'${key}' must be a list of strings`)
   }
 
   return value
 }
 
-function boolean(value: unknown, key: string, file: string): boolean {
+function expectBoolean(value: unknown, key: string, file: string): boolean {
   if (typeof value !== "boolean") {
-    invalid(file, `'${key}' must be true or false`)
+    failInvalid(file, `'${key}' must be true or false`)
   }
 
   return value
 }
 
-function invalid(file: string, reason: string): never {
+function failInvalid(file: string, reason: string): never {
   fail(new HeleonixPluginError(Errors.invalidConfig, file, reason))
 }
 

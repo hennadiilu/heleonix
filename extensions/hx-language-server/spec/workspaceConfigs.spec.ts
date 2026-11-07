@@ -54,35 +54,41 @@ describe("WorkspaceConfigs", () => {
     severity: { HX_ANALYZER_0002: "error", HX_ANALYZER_0009: "hint" },
     typescript: DEFAULT_TYPESCRIPT_SETTINGS,
   })
-  const web = (file: string): string => path.join(root, "web", file)
+  const resolveWebPath = (file: string): string => path.join(root, "web", file)
 
   afterAll(() => {
     fs.rmSync(root, { recursive: true, force: true })
   })
 
   it("then compiles what the build compiles: included sources within the configured dimensions", () => {
-    expect(configs.compiles(web("src/Labels.hxd"))).toBeTrue()
-    expect(configs.compiles(web("src/Labels.uk-UA.hxd"))).toBeTrue()
-    expect(configs.compiles(web("src/Labels.de-DE.hxd"))).toBeFalse()
-    expect(configs.compiles(web("src/fixtures/Fake.hxd"))).toBeFalse()
-    expect(configs.compiles(web("stories/Story.hxd"))).toBeFalse()
+    expect(configs.compiles(resolveWebPath("src/Labels.hxd"))).toBeTrue()
+    expect(configs.compiles(resolveWebPath("src/Labels.uk-UA.hxd"))).toBeTrue()
+    expect(configs.compiles(resolveWebPath("src/Labels.de-DE.hxd"))).toBeFalse()
+    expect(configs.compiles(resolveWebPath("src/fixtures/Fake.hxd"))).toBeFalse()
+    expect(configs.compiles(resolveWebPath("stories/Story.hxd"))).toBeFalse()
     expect(configs.compiles(path.join(root, "loose", "Notes.hxd"))).toBeTrue()
   })
 
   it("then names a file and its dimension as the build does", () => {
-    expect(configs.assetOf(web("src/Labels.uk-UA.hxd"))).toEqual({ name: "Labels", dimension: { culture: "uk-UA" } })
+    expect(configs.getAsset(resolveWebPath("src/Labels.uk-UA.hxd"))).toEqual({
+      name: "Labels",
+      dimension: { culture: "uk-UA" },
+    })
   })
 
   it("then levels a diagnostic by its configuration, else the editor setting, else its own", () => {
-    expect(configs.levelOf("HX_ANALYZER_0003", "error", web("src/Page.hxm"))).toBe("off")
-    expect(configs.levelOf("HX_ANALYZER_0002", "error", web("src/Page.hxm"))).toBe("warning")
-    expect(configs.levelOf("HX_ANALYZER_0009", "error", web("src/Page.hxm"))).toBe("hint")
-    expect(configs.levelOf("HX_ANALYZER_0001", "error", web("src/Page.hxm"))).toBe("error")
+    expect(configs.resolveLevel("HX_ANALYZER_0003", "error", resolveWebPath("src/Page.hxm"))).toBe("off")
+    expect(configs.resolveLevel("HX_ANALYZER_0002", "error", resolveWebPath("src/Page.hxm"))).toBe("warning")
+    expect(configs.resolveLevel("HX_ANALYZER_0009", "error", resolveWebPath("src/Page.hxm"))).toBe("hint")
+    expect(configs.resolveLevel("HX_ANALYZER_0001", "error", resolveWebPath("src/Page.hxm"))).toBe("error")
   })
 
   it("then takes TypeScript settings from a folder's configuration, else from the editor", () => {
-    expect(configs.typescriptOf(path.join(root, "web")).exclude).toEqual({ base: root, patterns: ["**/stories/**"] })
-    expect(configs.typescriptOf(path.join(root, "web")).projects).toEqual({
+    expect(configs.getTypescriptOptions(path.join(root, "web")).exclude).toEqual({
+      base: root,
+      patterns: ["**/stories/**"],
+    })
+    expect(configs.getTypescriptOptions(path.join(root, "web")).projects).toEqual({
       base: path.join(root, "web"),
       patterns: DEFAULT_TYPESCRIPT_SETTINGS.projects,
     })
@@ -90,22 +96,22 @@ describe("WorkspaceConfigs", () => {
 
   it("then reports a broken configuration on its file and reads its folder as unconfigured", () => {
     expect(configs.compiles(path.join(root, "broken", "src", "A.hxd"))).toBeTrue()
-    expect(configs.errors()).toEqual([
+    expect(configs.collectErrors()).toEqual([
       jasmine.objectContaining({ file: path.join(root, "broken", "hx.config.json"), code: "HX_PLUGIN_0600" }),
     ])
   })
 
   it("then lists what to watch: every file read, and every place a configuration may appear", () => {
-    configs.compiles(web("src/Labels.hxd"))
+    configs.compiles(resolveWebPath("src/Labels.hxd"))
 
-    const { files, missing } = configs.inputs()
+    const { files, missing } = configs.collectInputs()
 
     expect(files).toEqual(
       jasmine.arrayContaining([path.join(root, "web", "hx.config.json"), path.join(root, "hx.config.json")]),
     )
     expect(missing).toContain(path.join(root, "web", "src", "hx.config.json"))
     expect(configs.isInput(path.join(root, "web", "src", "hx.config.json"))).toBeTrue()
-    expect(configs.isInput(web("src/Labels.hxd"))).toBeFalse()
+    expect(configs.isInput(resolveWebPath("src/Labels.hxd"))).toBeFalse()
   })
 
   it("then reads through its host - an editor's unsaved documents", () => {
@@ -120,8 +126,8 @@ describe("WorkspaceConfigs", () => {
       resolvePackage: () => undefined,
     })
 
-    expect(live.compiles(web("stories/Story.hxd"))).toBeTrue()
-    expect(live.compiles(web("src/Labels.hxd"))).toBeFalse()
+    expect(live.compiles(resolveWebPath("stories/Story.hxd"))).toBeTrue()
+    expect(live.compiles(resolveWebPath("src/Labels.hxd"))).toBeFalse()
   })
 })
 
@@ -141,7 +147,7 @@ describe("the language server reading hx.config.json", () => {
 
     const source = fs.readFileSync(pagePath, "utf8")
     const document = TextDocument.create(pathToFileURL(pagePath).href, "hxm", 1, source)
-    const found = (await host.diagnosticsFor(pagePath, document)).map((d) => [d.code, d.severity])
+    const found = (await host.diagnose(pagePath, document)).map((d) => [d.code, d.severity])
 
     expect(found).toEqual([["HX_ANALYZER_0002", DiagnosticSeverity.Warning]])
   })
@@ -155,6 +161,6 @@ describe("the language server reading hx.config.json", () => {
     )
     await registry.rebuild()
 
-    expect(registry.getIndex().names("dictionary")).toEqual(["Labels"])
+    expect(registry.getIndex().getNames("dictionary")).toEqual(["Labels"])
   })
 })

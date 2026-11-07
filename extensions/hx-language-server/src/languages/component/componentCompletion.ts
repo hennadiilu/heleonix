@@ -15,11 +15,11 @@ import type { IComponentInfo } from "@heleonix/hx-analyzer"
 import { CompletionItem, CompletionItemKind, Position, Range } from "vscode-languageserver"
 import { TextDocument } from "vscode-languageserver-textdocument"
 import { DefinitionIndex } from "../../index/DefinitionIndex"
-import { completionItem } from "../../lsp/completionItem"
-import { replaceRange } from "../../lsp/replaceRange"
-import { referenceCompletion } from "../../references/referenceCompletion"
-import { byName, componentSummary, memberSummary } from "./componentInfoLookup"
-import { currentComponents } from "./currentComponents"
+import { createCompletionItem } from "../../lsp/createCompletionItem"
+import { createReplaceRange } from "../../lsp/createReplaceRange"
+import { completeEntryReference } from "../../references/completeEntryReference"
+import { indexByName, getComponentSummary, getMemberSummary } from "./componentInfoLookup"
+import { collectCurrentComponents } from "./collectCurrentComponents"
 
 // XML tag/attribute names (allow `.`, `:`, `-`) - container syntax, not a bare
 // Heleonix identifier; WORD_TAIL is the identifier word under the cursor.
@@ -37,15 +37,15 @@ export function completeComponent(
   const text = doc.getText()
   const before = text.slice(0, offset)
   const line = before.slice(before.lastIndexOf("\n") + 1)
-  const registry = byName(components)
+  const registry = indexByName(components)
 
-  const references = referenceCompletion(doc, offset, line, index)
+  const references = completeEntryReference(doc, offset, line, index)
 
   if (references) {
     return references
   }
 
-  const valueAttr = attrValueAt(scan, offset)
+  const valueAttr = findAttrValueAt(scan, offset)
 
   if (valueAttr !== undefined) {
     const { attr, valueStart } = valueAttr
@@ -54,7 +54,7 @@ export function completeComponent(
     // Inside a `target:Component` value the completions are component names, not
     // dictionary/config references or state - those are handled above / skipped.
     if (attr.name && getOverrideTarget(attr.name) !== undefined) {
-      return overrideValueItems(doc, offset, typed, valueStart, index)
+      return completeOverrideValue(doc, offset, typed, valueStart, index)
     }
 
     // Quoted text is a static string: there is no expression to complete in it.
@@ -62,31 +62,31 @@ export function completeComponent(
       return []
     }
 
-    return stateValueItems(doc, offset, typed, valueStart, currentComponents(doc), index)
+    return completeStateValue(doc, offset, typed, valueStart, collectCurrentComponents(doc), index)
   }
 
   const tag = TAG.exec(line)
 
   if (tag) {
-    const range = replaceRange(doc, offset, (tag[1] ?? "").length)
+    const range = createReplaceRange(doc, offset, (tag[1] ?? "").length)
 
     // Component tags (workspace and native alike) come from the analyzer; the
     // framework builtins are keywords.
     const items = components.map((info) =>
-      completionItem(info.name, CompletionItemKind.Class, range, componentSummary(info)),
+      createCompletionItem(info.name, CompletionItemKind.Class, range, getComponentSummary(info)),
     )
 
     for (const name of [...BUILTIN_TAGS].sort()) {
-      items.push(completionItem(name, CompletionItemKind.Keyword, range))
+      items.push(createCompletionItem(name, CompletionItemKind.Keyword, range))
     }
 
     return items
   }
 
-  return propertyItems(doc, offset, before, text, index, registry)
+  return completeTagProperty(doc, offset, before, text, index, registry)
 }
 
-function attrValueAt(scan: IXmlScan, offset: number): { attr: IXmlAttribute; valueStart: number } | undefined {
+function findAttrValueAt(scan: IXmlScan, offset: number): { attr: IXmlAttribute; valueStart: number } | undefined {
   for (const tag of scan.tags) {
     if (tag.closing) {
       continue
@@ -108,7 +108,7 @@ function attrValueAt(scan: IXmlScan, offset: number): { attr: IXmlAttribute; val
   return undefined
 }
 
-function overrideValueItems(
+function completeOverrideValue(
   doc: TextDocument,
   offset: number,
   typed: string,
@@ -116,14 +116,14 @@ function overrideValueItems(
   index: DefinitionIndex,
 ): CompletionItem[] {
   const lead = typed.length - typed.trimStart().length
-  const range = replaceRange(doc, offset, typed.length - lead)
+  const range = createReplaceRange(doc, offset, typed.length - lead)
 
   return index
-    .componentTags()
-    .map((name) => completionItem(name, CompletionItemKind.Class, range, index.componentDocs(name)?.summary))
+    .getComponentTags()
+    .map((name) => createCompletionItem(name, CompletionItemKind.Class, range, index.getComponentDocs(name)?.summary))
 }
 
-function stateValueItems(
+function completeStateValue(
   doc: TextDocument,
   offset: number,
   typed: string,
@@ -141,27 +141,32 @@ function stateValueItems(
 
   if (colon >= 0) {
     const targets = resolveTargets(components, typed.slice(0, colon), index)
-    const range = replaceRange(doc, offset, offset - (valueStart + colon + 1))
-    return propertyItems2(targets, (component) => index.incomingProperties(component), CompletionItemKind.Field, range)
+    const range = createReplaceRange(doc, offset, offset - (valueStart + colon + 1))
+    return buildPropertyItems(
+      targets,
+      (component) => index.getIncomingProperties(component),
+      CompletionItemKind.Field,
+      range,
+    )
   }
 
   const skip = typed.length - typed.trimStart().length
-  const range = replaceRange(doc, offset, typed.length - skip)
-  const items = propertyItems2(
+  const range = createReplaceRange(doc, offset, typed.length - skip)
+  const items = buildPropertyItems(
     components,
-    (component) => index.incomingProperties(component),
+    (component) => index.getIncomingProperties(component),
     CompletionItemKind.Field,
     range,
   )
 
-  for (const control of controlsOf(components, index)) {
-    items.push(completionItem(control, CompletionItemKind.Variable, range))
+  for (const control of collectControls(components, index)) {
+    items.push(createCompletionItem(control, CompletionItemKind.Variable, range))
   }
 
   return items
 }
 
-function propertyItems(
+function completeTagProperty(
   doc: TextDocument,
   offset: number,
   before: string,
@@ -197,28 +202,32 @@ function propertyItems(
 
   if (colon >= 0) {
     const targets = resolveTargets([tagName], token.slice(0, colon), index)
-    const range = replaceRange(doc, offset, offset - (tokenStart + colon + 1))
-    const items = memberItems(registry, targets, range)
+    const range = createReplaceRange(doc, offset, offset - (tokenStart + colon + 1))
+    const items = buildMemberItems(registry, targets, range)
 
     // `target:Component` overrides the component at that target.
-    items.push(completionItem(OVERRIDE_PROPERTY, CompletionItemKind.Keyword, range))
+    items.push(createCompletionItem(OVERRIDE_PROPERTY, CompletionItemKind.Keyword, range))
 
     return items
   }
 
-  const range = replaceRange(doc, offset, token.length)
-  const items = memberItems(registry, [tagName], range)
+  const range = createReplaceRange(doc, offset, token.length)
+  const items = buildMemberItems(registry, [tagName], range)
 
-  for (const control of index.controlNames(tagName)) {
-    items.push(completionItem(control, CompletionItemKind.Variable, range))
+  for (const control of index.getControlNames(tagName)) {
+    items.push(createCompletionItem(control, CompletionItemKind.Variable, range))
   }
 
-  items.push(completionItem(NAME_ATTRIBUTE, CompletionItemKind.Property, range))
+  items.push(createCompletionItem(NAME_ATTRIBUTE, CompletionItemKind.Property, range))
 
   return items
 }
 
-function memberItems(registry: Map<string, IComponentInfo>, tags: Iterable<string>, range: Range): CompletionItem[] {
+function buildMemberItems(
+  registry: Map<string, IComponentInfo>,
+  tags: Iterable<string>,
+  range: Range,
+): CompletionItem[] {
   const items: CompletionItem[] = []
   const seen = new Set<string>()
 
@@ -226,7 +235,7 @@ function memberItems(registry: Map<string, IComponentInfo>, tags: Iterable<strin
     for (const member of registry.get(tag)?.members ?? []) {
       if (!seen.has(member.name)) {
         seen.add(member.name)
-        items.push(completionItem(member.name, CompletionItemKind.Property, range, memberSummary(member)))
+        items.push(createCompletionItem(member.name, CompletionItemKind.Property, range, getMemberSummary(member)))
       }
     }
   }
@@ -239,11 +248,11 @@ function resolveTargets(starts: readonly string[], prefix: string, index: Defini
   return index.resolveControlChain(starts, segments)
 }
 
-function controlsOf(components: readonly string[], index: DefinitionIndex): string[] {
+function collectControls(components: readonly string[], index: DefinitionIndex): string[] {
   const controls = new Set<string>()
 
   for (const component of components) {
-    for (const control of index.controlNames(component)) {
+    for (const control of index.getControlNames(component)) {
       controls.add(control)
     }
   }
@@ -251,7 +260,7 @@ function controlsOf(components: readonly string[], index: DefinitionIndex): stri
   return [...controls].sort()
 }
 
-function propertyItems2(
+function buildPropertyItems(
   components: Iterable<string>,
   propertiesOf: (component: string) => readonly string[],
   itemKind: CompletionItemKind,
@@ -265,5 +274,5 @@ function propertyItems2(
     }
   }
 
-  return [...properties].sort().map((name) => completionItem(name, itemKind, range))
+  return [...properties].sort().map((name) => createCompletionItem(name, itemKind, range))
 }

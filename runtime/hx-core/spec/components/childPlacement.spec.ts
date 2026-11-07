@@ -52,6 +52,8 @@ class FakeElement extends PlatformComponent {
   public override setContent(): void {}
 }
 
+class OtherElement extends FakeElement {}
+
 const emitter = { on: (): void => {}, off: (): void => {} }
 
 function createContext(components: () => IComponentManager): IComponentContext {
@@ -70,19 +72,19 @@ function createContext(components: () => IComponentManager): IComponentContext {
     get components(): IComponentManager {
       return components()
     },
-    scheduler: { scheduleCompute: () => {}, scheduleCommit: () => {} },
+    scheduler: { scheduleCompute: () => {}, scheduleCommit: () => {}, hold: () => ({ dispose: () => {} }) },
   } as unknown as IComponentContext
 }
 
-function item(name: string): IComponentUsage {
+function createItem(name: string): IComponentUsage {
   return { tag: "item", name }
 }
 
-function group(tag: string, children: IComponentUsage[]): IComponentDefinition {
+function createGroup(tag: string, children: IComponentUsage[]): IComponentDefinition {
   return { tag, type: "DeclarativeComponent", children } as IComponentDefinition
 }
 
-function names(host: FakeElement): string[] {
+function collectSlotNames(host: FakeElement): string[] {
   return host.slots.map((slot) => slot.usage.name ?? "?")
 }
 
@@ -102,6 +104,7 @@ function createHarness(definitions: Map<string, IComponentDefinition>): Harness 
     new Map<string, never>([
       ["DeclarativeComponent", DeclarativeComponent as never],
       ["FakeElement", FakeElement as never],
+      ["OtherElement", OtherElement as never],
     ]),
     () => context,
     undefined,
@@ -122,35 +125,35 @@ describe("child placement", () => {
   it("then renders children in definition order on the first build", async () => {
     const { manager, host } = createHarness(
       new Map([
-        ["List", group("List", [item("a"), item("b"), item("c")])],
+        ["List", createGroup("List", [createItem("a"), createItem("b"), createItem("c")])],
         ["item", itemDefinition],
       ]),
     )
 
     await manager.build({ tag: "List", name: "List" }, undefined, undefined, host)
 
-    expect(names(host)).toEqual(["a", "b", "c"])
+    expect(collectSlotNames(host)).toEqual(["a", "b", "c"])
   })
 
   it("then places an inserted child at its definition position, not at the end", async () => {
     const definitions = new Map([
-      ["List", group("List", [item("a"), item("c")])],
+      ["List", createGroup("List", [createItem("a"), createItem("c")])],
       ["item", itemDefinition],
     ])
     const { manager, host } = createHarness(definitions)
 
     const list = await manager.build({ tag: "List", name: "List" }, undefined, undefined, host)
 
-    definitions.set("List", group("List", [item("a"), item("b"), item("c")]))
+    definitions.set("List", createGroup("List", [createItem("a"), createItem("b"), createItem("c")]))
 
     await manager.update(list, list.usage)
 
-    expect(names(host)).toEqual(["a", "b", "c"])
+    expect(collectSlotNames(host)).toEqual(["a", "b", "c"])
   })
 
   it("then reorders with one move per displaced child, leaving the settled run untouched", async () => {
     const definitions = new Map([
-      ["List", group("List", [item("a"), item("b"), item("c")])],
+      ["List", createGroup("List", [createItem("a"), createItem("b"), createItem("c")])],
       ["item", itemDefinition],
     ])
     const { manager, host } = createHarness(definitions)
@@ -161,11 +164,11 @@ describe("child placement", () => {
 
     FakeElement.moves = 0
 
-    definitions.set("List", group("List", [item("c"), item("a"), item("b")]))
+    definitions.set("List", createGroup("List", [createItem("c"), createItem("a"), createItem("b")]))
 
     await manager.update(list, list.usage)
 
-    expect(names(host)).toEqual(["c", "a", "b"])
+    expect(collectSlotNames(host)).toEqual(["c", "a", "b"])
     expect(FakeElement.moves).toBe(1)
     // The same instances moved, rather than being torn down and rebuilt.
     expect(host.slots.every((slot) => before.includes(slot))).toBe(true)
@@ -173,46 +176,68 @@ describe("child placement", () => {
 
   it("then anchors past its own owner, so a sibling group's content stays behind the insert", async () => {
     const definitions = new Map([
-      ["Page", group("Page", [{ tag: "First" }, { tag: "Second" }])],
-      ["First", group("First", [item("x")])],
-      ["Second", group("Second", [item("z")])],
+      ["Page", createGroup("Page", [{ tag: "First" }, { tag: "Second" }])],
+      ["First", createGroup("First", [createItem("x")])],
+      ["Second", createGroup("Second", [createItem("z")])],
       ["item", itemDefinition],
     ])
     const { manager, host } = createHarness(definitions)
 
     const page = await manager.build({ tag: "Page", name: "Page" }, undefined, undefined, host)
 
-    expect(names(host)).toEqual(["x", "z"])
+    expect(collectSlotNames(host)).toEqual(["x", "z"])
 
     const first = page.children[0]
 
-    definitions.set("First", group("First", [item("x"), item("y")]))
+    definitions.set("First", createGroup("First", [createItem("x"), createItem("y")]))
 
     await manager.update(first, first.usage)
 
-    expect(names(host)).toEqual(["x", "y", "z"])
+    expect(collectSlotNames(host)).toEqual(["x", "y", "z"])
   })
 
   it("then removes a departed child from the host and keeps the rest in order", async () => {
     const definitions = new Map([
-      ["List", group("List", [item("a"), item("b"), item("c")])],
+      ["List", createGroup("List", [createItem("a"), createItem("b"), createItem("c")])],
       ["item", itemDefinition],
     ])
     const { manager, host } = createHarness(definitions)
 
     const list = await manager.build({ tag: "List", name: "List" }, undefined, undefined, host)
 
-    definitions.set("List", group("List", [item("a"), item("c")]))
+    definitions.set("List", createGroup("List", [createItem("a"), createItem("c")]))
 
     await manager.update(list, list.usage)
 
-    expect(names(host)).toEqual(["a", "c"])
+    expect(collectSlotNames(host)).toEqual(["a", "c"])
+  })
+
+  it("then puts a child that now resolves to another component where the one it replaces stood", async () => {
+    const definitions = new Map([
+      ["List", createGroup("List", [createItem("a"), { tag: "special", name: "b" }, createItem("c")])],
+      ["item", itemDefinition],
+      ["special", { tag: "special", type: "FakeElement" } as IComponentDefinition],
+    ])
+    const { manager, host } = createHarness(definitions)
+
+    const list = await manager.build({ tag: "List", name: "List" }, undefined, undefined, host)
+
+    const replaced = host.slots[1]
+
+    definitions.set("special", { tag: "special", type: "OtherElement" } as IComponentDefinition)
+
+    await manager.update(list, list.usage)
+
+    expect(collectSlotNames(host)).toEqual(["a", "b", "c"])
+    expect(host.slots[1]).toBeInstanceOf(OtherElement)
+    expect(list.children[1]).toBe(host.slots[1])
+    expect(host.slots).not.toContain(replaced)
   })
 
   it("then keeps every anonymous sibling of one tag across an update, rather than collapsing them", async () => {
-    const anonymous = (): IComponentUsage => ({ tag: "item" })
+    const createAnonymousUsage = (): IComponentUsage => ({ tag: "item" })
     const definitions = new Map([
-      ["List", group("List", [anonymous(), anonymous(), anonymous()])],
+      ["List", createGroup("List", [createAnonymousUsage(), createAnonymousUsage(), createAnonymousUsage()])],
       ["item", itemDefinition],
     ])
     const { manager, host } = createHarness(definitions)

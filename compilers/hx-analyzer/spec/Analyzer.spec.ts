@@ -25,7 +25,7 @@ props: { variant?: 'primary' | 'default' }
 </Component>`,
 }
 
-function analyzerWith(...files: (typeof button)[]): Analyzer {
+function createAnalyzer(...files: (typeof button)[]): Analyzer {
   const analyzer = new Analyzer()
 
   // Stands in for the platform's generated hx.meta.json: native elements are
@@ -54,7 +54,7 @@ describe("Analyzer", () => {
 
     describe("when the snapshot is analyzed", () => {
       it("then reports no diagnostics", async () => {
-        const result = await analyzerWith(dictionary, button, usage).analyze()
+        const result = await createAnalyzer(dictionary, button, usage).analyze()
 
         expect(result).toEqual([])
       })
@@ -66,7 +66,7 @@ describe("Analyzer", () => {
 
     describe("when the snapshot is analyzed", () => {
       it("then reports the unknown dictionary entry", async () => {
-        const result = await analyzerWith(dictionary, broken).analyze()
+        const result = await createAnalyzer(dictionary, broken).analyze()
 
         expect(result.map((entry) => entry.code)).toEqual(["HX_ANALYZER_0002"])
       })
@@ -84,7 +84,7 @@ describe("Analyzer", () => {
 
     describe("when the snapshot is analyzed", () => {
       it("then reports the unknown component", async () => {
-        const result = await analyzerWith(dictionary, button, usage).analyze()
+        const result = await createAnalyzer(dictionary, button, usage).analyze()
 
         expect(result.map((entry) => entry.code)).toContain("HX_ANALYZER_0001")
       })
@@ -100,7 +100,7 @@ describe("Analyzer", () => {
       source: `<Component><Button title={@Buttons.save | Lib(length: 3, size: 5)} /></Component>`,
     }
 
-    function metaAnalyzer(): Analyzer {
+    function createMetaAnalyzer(): Analyzer {
       const analyzer = new Analyzer()
 
       analyzer.addMeta({
@@ -117,7 +117,7 @@ describe("Analyzer", () => {
 
     describe("when the snapshot is analyzed", () => {
       it("then recognizes the library converter and validates its args from meta params", async () => {
-        const result = await metaAnalyzer().analyze()
+        const result = await createMetaAnalyzer().analyze()
 
         expect(result.map((entry) => entry.code)).toEqual(["HX_ANALYZER_0010"])
       })
@@ -135,7 +135,7 @@ describe("Analyzer", () => {
 
     describe("when the snapshot is analyzed", () => {
       it("then reports the unknown converter", async () => {
-        const result = await analyzerWith(dictionary, button, usage).analyze()
+        const result = await createAnalyzer(dictionary, button, usage).analyze()
 
         expect(result.map((entry) => entry.code)).toEqual(["HX_ANALYZER_0009"])
       })
@@ -143,7 +143,7 @@ describe("Analyzer", () => {
   })
 
   describe("given state reads and writes in a component template", () => {
-    function stateAnalyzer(body: string): Analyzer {
+    function createStateAnalyzer(body: string): Analyzer {
       const analyzer = new Analyzer()
 
       analyzer.addMeta({
@@ -163,7 +163,9 @@ describe("Analyzer", () => {
 
     describe("when a read resolves to a state path written by an event capture", () => {
       it("then reports no diagnostics", async () => {
-        const result = await stateAnalyzer(`<input input.target.value={userName} /><span>{userName}</span>`).analyze()
+        const result = await createStateAnalyzer(
+          `<input input.target.value={userName} /><span>{userName}</span>`,
+        ).analyze()
 
         expect(result).toEqual([])
       })
@@ -171,7 +173,7 @@ describe("Analyzer", () => {
 
     describe("when a read resolves to a named child via control addressing", () => {
       it("then reports no diagnostics", async () => {
-        const result = await stateAnalyzer(
+        const result = await createStateAnalyzer(
           `<button name="actionBtn" click.type={lastEvent} /><span>{actionBtn:click.type}</span>`,
         ).analyze()
 
@@ -181,7 +183,9 @@ describe("Analyzer", () => {
 
     describe("when a read resolves to nothing in the state pool", () => {
       it("then warns with the unknown-state-binding code", async () => {
-        const result = await stateAnalyzer(`<input input.target.value={userName} /><span>{usrName}</span>`).analyze()
+        const result = await createStateAnalyzer(
+          `<input input.target.value={userName} /><span>{usrName}</span>`,
+        ).analyze()
 
         expect(result.map((entry) => entry.code)).toEqual(["HX_ANALYZER_0104"])
       })
@@ -189,7 +193,7 @@ describe("Analyzer", () => {
   })
 
   describe("given an open native element delivered with a typed enum attribute via meta", () => {
-    function nativeAnalyzer(usageSource: string): Analyzer {
+    function createNativeAnalyzer(usageSource: string): Analyzer {
       const analyzer = new Analyzer()
 
       analyzer.addMeta({
@@ -224,7 +228,7 @@ describe("Analyzer", () => {
 
     describe("when a valid enum value is bound", () => {
       it("then reports no diagnostics", async () => {
-        const result = await nativeAnalyzer(`<Component><button type="submit" /></Component>`).analyze()
+        const result = await createNativeAnalyzer(`<Component><button type="submit" /></Component>`).analyze()
 
         expect(result).toEqual([])
       })
@@ -232,7 +236,7 @@ describe("Analyzer", () => {
 
     describe("when an out-of-enum value is bound to the typed attribute", () => {
       it("then reports the prop type mismatch", async () => {
-        const result = await nativeAnalyzer(`<Component><button type="toggle" /></Component>`).analyze()
+        const result = await createNativeAnalyzer(`<Component><button type="toggle" /></Component>`).analyze()
 
         expect(result.map((entry) => entry.code)).toEqual(["HX_ANALYZER_0102"])
       })
@@ -240,7 +244,9 @@ describe("Analyzer", () => {
 
     describe("when an attribute outside the enumerated contract is bound", () => {
       it("then allows it (the element is open) and reports no diagnostics", async () => {
-        const result = await nativeAnalyzer(`<Component><button data-role="x" class="btn" /></Component>`).analyze()
+        const result = await createNativeAnalyzer(
+          `<Component><button data-role="x" class="btn" /></Component>`,
+        ).analyze()
 
         expect(result).toEqual([])
       })
@@ -277,7 +283,7 @@ props: { variant?: 'primary' | 'default'; count?: number; active?: boolean }
       source: `{ "max": 40, "title": "Home" }`,
     }
 
-    function typedAnalyzer(usageSource: string): Analyzer {
+    function createTypedAnalyzer(usageSource: string): Analyzer {
       const analyzer = new Analyzer()
 
       analyzer.setTypeProgramHosts(createNodeTypeProgramHosts([root]))
@@ -306,7 +312,7 @@ props: { variant?: 'primary' | 'default'; count?: number; active?: boolean }
 
     describe("when a valid enum value and a known prop are bound", () => {
       it("then reports no diagnostics", async () => {
-        const result = await typedAnalyzer(`<Component><Button variant="primary" /></Component>`).analyze()
+        const result = await createTypedAnalyzer(`<Component><Button variant="primary" /></Component>`).analyze()
 
         expect(result).toEqual([])
       })
@@ -314,7 +320,7 @@ props: { variant?: 'primary' | 'default'; count?: number; active?: boolean }
 
     describe("when an out-of-enum literal is bound", () => {
       it("then reports the prop type mismatch", async () => {
-        const result = await typedAnalyzer(`<Component><Button variant="flashy" /></Component>`).analyze()
+        const result = await createTypedAnalyzer(`<Component><Button variant="flashy" /></Component>`).analyze()
 
         expect(result.map((entry) => entry.code)).toEqual(["HX_ANALYZER_0102"])
       })
@@ -322,7 +328,7 @@ props: { variant?: 'primary' | 'default'; count?: number; active?: boolean }
 
     describe("when an undeclared prop is bound", () => {
       it("then reports the unknown prop", async () => {
-        const result = await typedAnalyzer(`<Component><Button tone="x" /></Component>`).analyze()
+        const result = await createTypedAnalyzer(`<Component><Button tone="x" /></Component>`).analyze()
 
         expect(result.map((entry) => entry.code)).toEqual(["HX_ANALYZER_0103"])
       })
@@ -330,7 +336,7 @@ props: { variant?: 'primary' | 'default'; count?: number; active?: boolean }
 
     describe("when a number literal matches a number prop", () => {
       it("then reports no diagnostics", async () => {
-        const result = await typedAnalyzer(`<Component><Button count={5} /></Component>`).analyze()
+        const result = await createTypedAnalyzer(`<Component><Button count={5} /></Component>`).analyze()
 
         expect(result).toEqual([])
       })
@@ -338,7 +344,7 @@ props: { variant?: 'primary' | 'default'; count?: number; active?: boolean }
 
     describe("when a string literal is bound to a number prop", () => {
       it("then reports the value kind mismatch", async () => {
-        const result = await typedAnalyzer(`<Component><Button count="5" /></Component>`).analyze()
+        const result = await createTypedAnalyzer(`<Component><Button count="5" /></Component>`).analyze()
 
         expect(result.map((entry) => entry.code)).toEqual(["HX_ANALYZER_0105"])
       })
@@ -346,7 +352,7 @@ props: { variant?: 'primary' | 'default'; count?: number; active?: boolean }
 
     describe("when a number literal is bound to a boolean prop", () => {
       it("then reports the value kind mismatch", async () => {
-        const result = await typedAnalyzer(`<Component><Button active={1} /></Component>`).analyze()
+        const result = await createTypedAnalyzer(`<Component><Button active={1} /></Component>`).analyze()
 
         expect(result.map((entry) => entry.code)).toEqual(["HX_ANALYZER_0105"])
       })
@@ -354,7 +360,7 @@ props: { variant?: 'primary' | 'default'; count?: number; active?: boolean }
 
     describe("when a dictionary reference (always string) is bound to a number prop", () => {
       it("then reports the value kind mismatch", async () => {
-        const result = await typedAnalyzer(`<Component><Button count={@Labels.count} /></Component>`).analyze()
+        const result = await createTypedAnalyzer(`<Component><Button count={@Labels.count} /></Component>`).analyze()
 
         expect(result.map((entry) => entry.code)).toEqual(["HX_ANALYZER_0105"])
       })
@@ -362,7 +368,7 @@ props: { variant?: 'primary' | 'default'; count?: number; active?: boolean }
 
     describe("when a config reference whose value type matches the prop is bound", () => {
       it("then reports no diagnostics", async () => {
-        const result = await typedAnalyzer(`<Component><Button count={#Settings.max} /></Component>`).analyze()
+        const result = await createTypedAnalyzer(`<Component><Button count={#Settings.max} /></Component>`).analyze()
 
         expect(result).toEqual([])
       })
@@ -370,7 +376,7 @@ props: { variant?: 'primary' | 'default'; count?: number; active?: boolean }
 
     describe("when a config reference whose value type mismatches the prop is bound", () => {
       it("then reports the value kind mismatch", async () => {
-        const result = await typedAnalyzer(`<Component><Button count={#Settings.title} /></Component>`).analyze()
+        const result = await createTypedAnalyzer(`<Component><Button count={#Settings.title} /></Component>`).analyze()
 
         expect(result.map((entry) => entry.code)).toEqual(["HX_ANALYZER_0105"])
       })
@@ -378,7 +384,7 @@ props: { variant?: 'primary' | 'default'; count?: number; active?: boolean }
 
     describe("when a state binding is bound to a typed prop", () => {
       it("then stays gradual and reports no diagnostics", async () => {
-        const result = await typedAnalyzer(`<Component><Button count={counter} /></Component>`).analyze()
+        const result = await createTypedAnalyzer(`<Component><Button count={counter} /></Component>`).analyze()
 
         expect(result).toEqual([])
       })
@@ -412,7 +418,7 @@ props: { variant?: 'primary' | 'default'; count?: number; active?: boolean }
         )
       })
 
-      function converterAnalyzer(chain: string): Analyzer {
+      function createConverterAnalyzer(chain: string): Analyzer {
         const analyzer = new Analyzer()
 
         analyzer.setTypeProgramHosts(createNodeTypeProgramHosts([root]))
@@ -429,42 +435,42 @@ props: { variant?: 'primary' | 'default'; count?: number; active?: boolean }
       }
 
       it("then recognizes a valid call by its derived name with correct args", async () => {
-        const result = await converterAnalyzer(`Truncate(length: 3, ellipsis: 'dots')`).analyze()
+        const result = await createConverterAnalyzer(`Truncate(length: 3, ellipsis: 'dots')`).analyze()
 
         expect(result).toEqual([])
       })
 
       it("then reports an unknown argument", async () => {
-        const result = await converterAnalyzer(`Truncate(length: 3, size: 5)`).analyze()
+        const result = await createConverterAnalyzer(`Truncate(length: 3, size: 5)`).analyze()
 
         expect(result.map((entry) => entry.code)).toEqual(["HX_ANALYZER_0010"])
       })
 
       it("then reports a missing required argument", async () => {
-        const result = await converterAnalyzer(`Truncate(ellipsis: 'dots')`).analyze()
+        const result = await createConverterAnalyzer(`Truncate(ellipsis: 'dots')`).analyze()
 
         expect(result.map((entry) => entry.code)).toEqual(["HX_ANALYZER_0011"])
       })
 
       it("then reports an out-of-enum argument value", async () => {
-        const result = await converterAnalyzer(`Truncate(length: 3, ellipsis: 'stars')`).analyze()
+        const result = await createConverterAnalyzer(`Truncate(length: 3, ellipsis: 'stars')`).analyze()
 
         expect(result.map((entry) => entry.code)).toEqual(["HX_ANALYZER_0102"])
       })
 
       it("then supports nested object and array params, staying gradual for bound values", async () => {
-        const result = await converterAnalyzer(`Wrap(items: someState, meta: otherState)`).analyze()
+        const result = await createConverterAnalyzer(`Wrap(items: someState, meta: otherState)`).analyze()
 
         expect(result).toEqual([])
       })
 
       it("then still resolves nested params enough to require them", async () => {
-        const result = await converterAnalyzer(`Wrap(items: someState)`).analyze()
+        const result = await createConverterAnalyzer(`Wrap(items: someState)`).analyze()
 
         expect(result.map((entry) => entry.code)).toEqual(["HX_ANALYZER_0011"])
       })
 
-      function convertedPropAnalyzer(value: string): Analyzer {
+      function createConvertedPropAnalyzer(value: string): Analyzer {
         const analyzer = new Analyzer()
 
         analyzer.setTypeProgramHosts(createNodeTypeProgramHosts([root]))
@@ -485,13 +491,13 @@ props: { variant?: 'primary' | 'default'; count?: number; active?: boolean }
       it("then stays gradual on a typed prop, since the chain and not the source reaches it", async () => {
         // '#Settings.title' is a string and 'count' a number: converting between
         // them is what the chain is there for, not a mismatch.
-        const result = await convertedPropAnalyzer(`#Settings.title | Truncate(length: 3)`).analyze()
+        const result = await createConvertedPropAnalyzer(`#Settings.title | Truncate(length: 3)`).analyze()
 
         expect(result).toEqual([])
       })
 
       it("then still validates the chain of a converted value bound to a typed prop", async () => {
-        const result = await convertedPropAnalyzer(`#Settings.title | Truncate(size: 3)`).analyze()
+        const result = await createConvertedPropAnalyzer(`#Settings.title | Truncate(size: 3)`).analyze()
 
         expect(result.map((entry) => entry.code)).toEqual(["HX_ANALYZER_0010", "HX_ANALYZER_0011"])
       })
@@ -619,7 +625,7 @@ props: { variant?: 'primary' | 'default'; count?: number; active?: boolean }
         )
       })
 
-      function cardAnalyzer(attributes: string): Analyzer {
+      function createCardAnalyzer(attributes: string): Analyzer {
         const analyzer = new Analyzer()
 
         analyzer.setTypeProgramHosts(createNodeTypeProgramHosts([root]))
@@ -635,34 +641,34 @@ props: { variant?: 'primary' | 'default'; count?: number; active?: boolean }
       }
 
       it("then recognizes the tag (class name) and accepts a valid prop", async () => {
-        const result = await cardAnalyzer(`variant="primary" count={3}`).analyze()
+        const result = await createCardAnalyzer(`variant="primary" count={3}`).analyze()
 
         expect(result).toEqual([])
       })
 
       it("then reports an out-of-enum prop value", async () => {
-        const result = await cardAnalyzer(`variant="huge"`).analyze()
+        const result = await createCardAnalyzer(`variant="huge"`).analyze()
 
         expect(result.map((entry) => entry.code)).toEqual(["HX_ANALYZER_0102"])
       })
 
       it("then reports an undeclared prop", async () => {
-        const result = await cardAnalyzer(`bogus={1}`).analyze()
+        const result = await createCardAnalyzer(`bogus={1}`).analyze()
 
         expect(result.map((entry) => entry.code)).toEqual(["HX_ANALYZER_0103"])
       })
 
       it("then reports a value kind mismatch", async () => {
-        const result = await cardAnalyzer(`count="x"`).analyze()
+        const result = await createCardAnalyzer(`count="x"`).analyze()
 
         expect(result.map((entry) => entry.code)).toEqual(["HX_ANALYZER_0105"])
       })
 
       it("then exposes the component with its members and class location", async () => {
-        const analyzer = cardAnalyzer(`variant="primary"`)
+        const analyzer = createCardAnalyzer(`variant="primary"`)
         await analyzer.analyze()
 
-        const card = analyzer.components().find((info) => info.name === "Card")
+        const card = analyzer.getComponents().find((info) => info.name === "Card")
 
         expect(card?.members.map((member) => member.name).sort()).toEqual(["count", "variant"])
         expect(card?.file).toContain("Card.ts")
@@ -687,7 +693,7 @@ props: { variant?: 'primary' | 'default'; count?: number; active?: boolean }
           )
         })
 
-        function panelAnalyzer(attributes: string): Analyzer {
+        function createPanelAnalyzer(attributes: string): Analyzer {
           const analyzer = new Analyzer()
 
           analyzer.setTypeProgramHosts(createNodeTypeProgramHosts([root]))
@@ -703,22 +709,22 @@ props: { variant?: 'primary' | 'default'; count?: number; active?: boolean }
         }
 
         it("then accepts the props the base's type arguments declare", async () => {
-          const result = await panelAnalyzer(`title="Filters" collapsed={true}`).analyze()
+          const result = await createPanelAnalyzer(`title="Filters" collapsed={true}`).analyze()
 
           expect(result).toEqual([])
         })
 
         it("then reports an undeclared prop", async () => {
-          const result = await panelAnalyzer(`bogus={1}`).analyze()
+          const result = await createPanelAnalyzer(`bogus={1}`).analyze()
 
           expect(result.map((entry) => entry.code)).toEqual(["HX_ANALYZER_0103"])
         })
 
         it("then exposes the props and events resolved through the base", async () => {
-          const analyzer = panelAnalyzer(`title="Filters"`)
+          const analyzer = createPanelAnalyzer(`title="Filters"`)
           await analyzer.analyze()
 
-          const panel = analyzer.components().find((info) => info.name === "Panel")
+          const panel = analyzer.getComponents().find((info) => info.name === "Panel")
 
           expect(panel?.members.map((member) => member.name).sort()).toEqual(["collapsed", "title", "toggled"])
         })

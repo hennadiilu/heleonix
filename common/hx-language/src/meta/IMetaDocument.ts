@@ -2,6 +2,7 @@ import type { IComponentMetaEntry } from "./IComponentMetaEntry"
 import type { IConverterActionMetaEntry } from "./IConverterActionMetaEntry"
 import type { IDocsEntry } from "../docs/IDocsEntry"
 import type { IQualifierDefinition } from "../qualifiers/IQualifierDefinition"
+import type { IThemeMetaEntry } from "./IThemeMetaEntry"
 
 export interface IMetaDocument {
   schemaVersion: number
@@ -18,7 +19,7 @@ export interface IMetaDocument {
 
   actions?: IConverterActionMetaEntry[]
 
-  themeTokens?: Record<string, string>
+  themes?: IThemeMetaEntry[]
 
   qualifiers?: IQualifierDefinition[]
 }

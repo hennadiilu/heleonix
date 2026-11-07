@@ -1,6 +1,12 @@
 import { promises as fsp } from "node:fs"
 import path from "node:path"
-import { IJsoncComment, IJsoncEntry, IXmlScan, jsoncEntryDocs, xmlRootDocs } from "@heleonix/hx-compiler-core"
+import {
+  IJsoncComment,
+  IJsoncEntry,
+  IXmlScan,
+  collectJsoncEntryDocs,
+  findXmlRootDocs,
+} from "@heleonix/hx-compiler-core"
 import {
   BUILTIN_TAGS,
   COMPONENT_PROPERTY_SEPARATOR,
@@ -19,16 +25,16 @@ import {
   getOverrideTarget,
   isBindingExpression,
   parseBindingExpression,
-  soleExpression,
+  parseSoleExpression,
 } from "@heleonix/hx-language"
-import { inlineOverrideScopes, scopeOwnerAt } from "../references/inlineOverrideScopes"
+import { collectInlineOverrideScopes, findScopeOwnerAt } from "../references/collectInlineOverrideScopes"
 import { scanInterpolations } from "../references/scanInterpolations"
 import type { IInterpolationRef } from "../references/IInterpolationRef"
 import { scanParameters } from "../references/scanParameters"
 import { collectOccurrences } from "../index/occurrences/collectOccurrences"
 import { IIncrementalDefinitionSource } from "./IIncrementalDefinitionSource"
 import { IIndexContribution } from "../index/IIndexContribution"
-import { compositeKey } from "../index/compositeKey"
+import { joinCompositeKey } from "../index/joinCompositeKey"
 import { createEmptyContribution } from "../index/createEmptyContribution"
 import { parseFile } from "../index/parseFile"
 
@@ -69,7 +75,7 @@ export class WorkspaceDefinitionSource implements IIncrementalDefinitionSource {
     return result
   }
 
-  public handles(filePath: string): boolean {
+  public canHandle(filePath: string): boolean {
     if (!HX_EXTS.has(path.extname(filePath))) {
       return false
     }
@@ -93,7 +99,7 @@ export class WorkspaceDefinitionSource implements IIncrementalDefinitionSource {
       }
     }
 
-    const name = baseName(filePath)
+    const name = extractBaseName(filePath)
     // Parse the file once; both the flat contribution below and the located
     // occurrences share this single scan rather than re-parsing the source.
     const parsed = parseFile(filePath, source)
@@ -109,7 +115,7 @@ export class WorkspaceDefinitionSource implements IIncrementalDefinitionSource {
     } else if (parsed.kind === "component") {
       indexComponent(name, source, parsed.scan, result)
 
-      const docs = xmlRootDocs(parsed.scan, source, ROOT_TAG)
+      const docs = findXmlRootDocs(parsed.scan, source, ROOT_TAG)
 
       if (docs) {
         result.componentDocs[name] = docs
@@ -169,9 +175,9 @@ function indexComponent(fileName: string, source: string, scan: IXmlScan, result
 
   // An inline `<target:Component>` override is its own anonymous scope, so its
   // contents attribute to a synthetic owner rather than the enclosing component.
-  const scopes = inlineOverrideScopes(scan, fileName)
-  const ownersAt = (offset: number): readonly string[] => {
-    const owner = scopeOwnerAt(offset, scopes)
+  const scopes = collectInlineOverrideScopes(scan, fileName)
+  const resolveOwnersAt = (offset: number): readonly string[] => {
+    const owner = findScopeOwnerAt(offset, scopes)
 
     return owner ? [owner] : componentNames
   }
@@ -186,7 +192,7 @@ function indexComponent(fileName: string, source: string, scan: IXmlScan, result
       continue
     }
 
-    const owners = ownersAt(tag.nameStart)
+    const owners = resolveOwnersAt(tag.nameStart)
 
     if (isUsedTag(tag.name)) {
       for (const comp of owners) {
@@ -204,7 +210,7 @@ function indexComponent(fileName: string, source: string, scan: IXmlScan, result
       if (attr.name === NAME_ATTRIBUTE) {
         if (attr.kind === "literal" && attr.value) {
           for (const comp of owners) {
-            pushUnique((result.namedControls[compositeKey(comp, attr.value)] ??= []), tag.name)
+            pushUnique((result.namedControls[joinCompositeKey(comp, attr.value)] ??= []), tag.name)
           }
         }
 
@@ -237,10 +243,10 @@ function indexComponent(fileName: string, source: string, scan: IXmlScan, result
 
   // Static text references nothing; only a run that is one `{...}` expression does.
   for (const text of scan.texts) {
-    const expression = soleExpression(text.value)
+    const expression = parseSoleExpression(text.value)
 
     if (expression) {
-      indexBinding(expression.text.trim(), ownersAt(text.start + expression.start), result)
+      indexBinding(expression.text.trim(), resolveOwnersAt(text.start + expression.start), result)
     }
   }
 }
@@ -269,7 +275,7 @@ function indexOverrideValue(raw: string, componentNames: readonly string[], resu
     return
   }
 
-  const key = compositeKey(expression.value.slice(0, split), expression.value.slice(split + 1))
+  const key = joinCompositeKey(expression.value.slice(0, split), expression.value.slice(split + 1))
   const target = result.entryReferrers[expression.type]
 
   for (const comp of componentNames) {
@@ -292,7 +298,7 @@ function indexBinding(raw: string, componentNames: readonly string[], result: II
       return
     }
 
-    const key = compositeKey(expression.value.slice(0, split), expression.value.slice(split + 1))
+    const key = joinCompositeKey(expression.value.slice(0, split), expression.value.slice(split + 1))
     const target = result.entryReferrers[expression.type]
 
     for (const comp of componentNames) {
@@ -325,7 +331,7 @@ function indexStyleReferences(
 ): void {
   for (const ref of references) {
     if ((ref.kind === "dictionary" || ref.kind === "config") && ref.name && ref.entry) {
-      pushUnique((result.entryReferrers[ref.kind][compositeKey(ref.name, ref.entry)] ??= []), componentName)
+      pushUnique((result.entryReferrers[ref.kind][joinCompositeKey(ref.name, ref.entry)] ??= []), componentName)
     }
   }
 }
@@ -333,7 +339,7 @@ function indexStyleReferences(
 function indexDictionaryReferences(dictName: string, body: string, result: IIndexContribution): void {
   for (const ref of scanInterpolations(body)) {
     if (ref.kind === "dictionary" && ref.name && ref.entry) {
-      pushUnique((result.entryReferrers.dictionary[compositeKey(ref.name, ref.entry)] ??= []), dictName)
+      pushUnique((result.entryReferrers.dictionary[joinCompositeKey(ref.name, ref.entry)] ??= []), dictName)
     }
   }
 }
@@ -346,7 +352,7 @@ function indexDictionaryParameters(
 ): void {
   for (const entry of entries) {
     for (const param of scanParameters(body.slice(entry.valueStart, entry.valueEnd))) {
-      pushUnique((result.entryParameters[compositeKey(dictName, entry.key)] ??= []), param.name)
+      pushUnique((result.entryParameters[joinCompositeKey(dictName, entry.key)] ??= []), param.name)
     }
   }
 }
@@ -357,10 +363,10 @@ function indexEntryDocs(
   parsed: { body: string; entries: readonly IJsoncEntry[]; comments: readonly IJsoncComment[] },
   result: IIndexContribution,
 ): void {
-  const docs = jsoncEntryDocs(parsed.entries, parsed.comments, parsed.body)
+  const docs = collectJsoncEntryDocs(parsed.entries, parsed.comments, parsed.body)
 
   for (const key in docs) {
-    result.entryDocs[kind][compositeKey(name, key)] = docs[key]
+    result.entryDocs[kind][joinCompositeKey(name, key)] = docs[key]
   }
 }
 
@@ -370,7 +376,7 @@ function pushUnique(target: string[], value: string): void {
   }
 }
 
-function baseName(file: string): string {
+function extractBaseName(file: string): string {
   const stem = path.basename(file, path.extname(file))
   // Strip dimension suffixes (e.g. "Greeting.fr-FR" -> "Greeting").
   return stem.split(".")[0]

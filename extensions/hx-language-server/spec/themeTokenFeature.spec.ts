@@ -9,20 +9,20 @@ const tokens = new Map<string, string>([
   ["Spacing.xs", "4px"],
 ])
 
-function at(text: string): { doc: TextDocument; offset: number } {
+function parseCursor(text: string): { doc: TextDocument; offset: number } {
   const offset = text.indexOf("|")
 
   return { doc: TextDocument.create("file:///x.hxs", "hxs", 1, text.replace("|", "")), offset }
 }
 
 function complete(text: string) {
-  const { doc, offset } = at(text)
+  const { doc, offset } = parseCursor(text)
 
   return completeThemeToken(doc, offset, tokens)
 }
 
 function hover(text: string): string | undefined {
-  const { doc, offset } = at(text)
+  const { doc, offset } = parseCursor(text)
   const result = hoverThemeToken(doc, offset, tokens)
 
   return result ? (result.contents as MarkupContent).value : undefined
@@ -51,7 +51,7 @@ describe("completeThemeToken", () => {
   })
 
   it("then replaces the partial segment being typed", () => {
-    const { doc, offset } = at("color: {$Pal|")
+    const { doc, offset } = parseCursor("color: {$Pal|")
     const items = completeThemeToken(doc, offset, tokens)!
     const palette = items.find((i) => i.label === "Palette")!
 

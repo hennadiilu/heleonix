@@ -14,7 +14,7 @@ import { EXT_STYLE, EXT_THEME } from "@heleonix/hx-language"
 import { HX_CONFIG_FILE, NODE_CONFIG_HOST } from "@heleonix/hx-plugin-core"
 import type { IHxConfigHost } from "@heleonix/hx-plugin-core"
 import { TextDocument } from "vscode-languageserver-textdocument"
-import { transportFor } from "./transports/transportFor"
+import { createTransport } from "./transports/createTransport"
 import { CompiledDefinitionSource } from "./sources/CompiledDefinitionSource"
 import { DefinitionRegistry } from "./sources/DefinitionRegistry"
 import { WorkspaceDefinitionSource } from "./sources/WorkspaceDefinitionSource"
@@ -22,7 +22,7 @@ import { ILanguageContext } from "./languages/ILanguageContext"
 import { LanguageRouter } from "./languages/LanguageRouter"
 import { ILanguageServerSettings } from "./settings/ILanguageServerSettings"
 import type { ILanguageServerOptions } from "./settings/ILanguageServerOptions"
-import { settingsOf } from "./settings/settingsOf"
+import { resolveSettings } from "./settings/resolveSettings"
 import { WorkspaceConfigs } from "./settings/WorkspaceConfigs"
 import { toDiagnosticSeverity } from "./lsp/toDiagnosticSeverity"
 import { UNUSED_ENTRY_CODE } from "./lsp/UNUSED_ENTRY_CODE"
@@ -59,12 +59,12 @@ const router = new LanguageRouter([
 // Configuration files are read through the editor's unsaved documents first, so
 // an edit to `hx.config.json` applies as it is typed.
 const configHost: IHxConfigHost = {
-  readFile: (file) => openDocumentOf(file)?.getText() ?? NODE_CONFIG_HOST.readFile(file),
+  readFile: (file) => findOpenDocument(file)?.getText() ?? NODE_CONFIG_HOST.readFile(file),
   resolvePackage: (specifier, fromFile) => NODE_CONFIG_HOST.resolvePackage(specifier, fromFile),
 }
 
 let roots: string[] = []
-let settings: ILanguageServerSettings = settingsOf({})
+let settings: ILanguageServerSettings = resolveSettings({})
 let trusted = false
 let exclude: ReadonlySet<string> = new Set(DEFAULT_EXCLUDE)
 let registry = new DefinitionRegistry()
@@ -85,12 +85,12 @@ connection.onInitialize((params) => {
   roots = collectRoots(params)
   configure((params.initializationOptions ?? {}) as ILanguageServerOptions)
 
-  const legend = router.semanticTokensLegend()
+  const legend = router.findSemanticTokensLegend()
 
   return {
     capabilities: {
       textDocumentSync: TextDocumentSyncKind.Incremental,
-      completionProvider: { triggerCharacters: router.completionTriggerCharacters() },
+      completionProvider: { triggerCharacters: router.collectCompletionTriggerCharacters() },
       hoverProvider: true,
       definitionProvider: true,
       referencesProvider: true,
@@ -121,7 +121,7 @@ connection.onExecuteCommand(async (params) => {
   if (params.command === RELOAD_COMMAND) {
     await registry.reloadSources()
 
-    for (const meta of registry.metas()) {
+    for (const meta of registry.getMetas()) {
       analyzerHost.addMeta(meta)
     }
 
@@ -132,7 +132,7 @@ connection.onExecuteCommand(async (params) => {
 // Applies a host's options: the editor-level settings, the workspace configurations
 // falling back to them, and the definition sources they name.
 function configure(options: ILanguageServerOptions): void {
-  settings = settingsOf(options)
+  settings = resolveSettings(options)
   // Custom transport modules run workspace code; only honor them in a trusted
   // workspace. A missing flag counts as untrusted.
   trusted = options.workspaceTrusted === true
@@ -145,7 +145,7 @@ function configure(options: ILanguageServerOptions): void {
   const root = roots[0] ?? process.cwd()
 
   for (const uri of settings.definitionSources) {
-    const transport = transportFor(uri, root, trusted)
+    const transport = createTransport(uri, root, trusted)
 
     if (!transport) {
       connection.console.warn(
@@ -165,7 +165,7 @@ async function initialize(): Promise<void> {
   // Feed the analyzer the type-level meta of every configured source (packages,
   // endpoints, custom transports), so their definitions validate like workspace
   // ones - not only the installed-dependency metas that `seed` auto-discovers.
-  for (const meta of registry.metas()) {
+  for (const meta of registry.getMetas()) {
     analyzerHost.addMeta(meta)
   }
 
@@ -191,7 +191,7 @@ async function initialize(): Promise<void> {
 async function watchTypeProjects(): Promise<void> {
   typeWatchers?.dispose()
   typeWatchers = await connection.client.register(DidChangeWatchedFilesNotification.type, {
-    watchers: analyzerHost.typeProjectDirs().flatMap((dir) => {
+    watchers: analyzerHost.collectTypeProjectDirs().flatMap((dir) => {
       const baseUri = pathToFileURL(dir).href
 
       return [
@@ -206,7 +206,7 @@ async function watchTypeProjects(): Promise<void> {
 // read or were looked for at - wherever it is, a dimensions file of any name or
 // a configuration above the open folders.
 async function watchConfigs(): Promise<void> {
-  const { files, missing } = configs.inputs()
+  const { files, missing } = configs.collectInputs()
 
   configWatchers?.dispose()
   configWatchers = await connection.client.register(DidChangeWatchedFilesNotification.type, {
@@ -292,7 +292,7 @@ documents.onDidClose((event) => {
     return
   }
 
-  router.forUri(event.document.uri)?.onClose?.(event.document.uri)
+  router.findService(event.document.uri)?.onClose?.(event.document.uri)
   void connection.sendDiagnostics({ uri: event.document.uri, diagnostics: [] })
 
   const filePath = uriToPath(event.document.uri)
@@ -313,23 +313,23 @@ documents.onDidClose((event) => {
 
 connection.onCompletion(async (params) => {
   const doc = documents.get(params.textDocument.uri)
-  const service = doc && router.forUri(doc.uri)
+  const service = doc && router.findService(doc.uri)
 
-  return doc && service?.completion ? service.completion(doc, params.position, await context(doc)) : []
+  return doc && service?.complete ? service.complete(doc, params.position, await createLanguageContext(doc)) : []
 })
 
 connection.onHover(async (params) => {
   const doc = documents.get(params.textDocument.uri)
-  const service = doc && router.forUri(doc.uri)
+  const service = doc && router.findService(doc.uri)
 
-  return doc && service?.hover ? service.hover(doc, params.position, await context(doc)) : null
+  return doc && service?.hover ? service.hover(doc, params.position, await createLanguageContext(doc)) : null
 })
 
 connection.languages.semanticTokens.on((params) => {
   const doc = documents.get(params.textDocument.uri)
-  const service = doc && router.forUri(doc.uri)
+  const service = doc && router.findService(doc.uri)
 
-  return doc && service?.semanticTokens ? service.semanticTokens(doc) : { data: [] }
+  return doc && service?.buildSemanticTokens ? service.buildSemanticTokens(doc) : { data: [] }
 })
 
 connection.onDefinition(async (params) => {
@@ -342,14 +342,14 @@ connection.onDefinition(async (params) => {
 
   // A service may resolve go-to-definition itself (a converter/action name to
   // its TypeScript class); otherwise fall back to the occurrence index.
-  const service = router.forUri(doc.uri)
-  const own = service?.definition?.(doc, params.position, await context(doc))
+  const service = router.findService(doc.uri)
+  const own = service?.findDefinition?.(doc, params.position, await createLanguageContext(doc))
 
   if (own) {
     return own
   }
 
-  return registry.getOccurrences().definitionsAt(filePath, doc.offsetAt(params.position))
+  return registry.getOccurrences().findDefinitionsAt(filePath, doc.offsetAt(params.position))
 })
 
 connection.onReferences((params) => {
@@ -362,7 +362,7 @@ connection.onReferences((params) => {
 
   return registry
     .getOccurrences()
-    .referencesAt(filePath, doc.offsetAt(params.position), params.context.includeDeclaration)
+    .findReferencesAt(filePath, doc.offsetAt(params.position), params.context.includeDeclaration)
 })
 
 // --- Debounced incremental indexing -----------------------------------------
@@ -447,7 +447,7 @@ async function flush(): Promise<void> {
     await watchTypeProjects()
   } else if (pendingTypes) {
     pendingTypes = false
-    analyzerHost.typesChanged()
+    analyzerHost.invalidateScopes()
   }
 
   refreshAllDiagnostics()
@@ -464,12 +464,12 @@ function validate(doc: TextDocument): void {
 }
 
 async function publishDiagnostics(doc: TextDocument): Promise<void> {
-  const service = router.forUri(doc.uri)
-  const diagnostics = service ? service.diagnostics(doc, await context(doc)) : []
+  const service = router.findService(doc.uri)
+  const diagnostics = service ? service.diagnose(doc, await createLanguageContext(doc)) : []
   const filePath = uriToPath(doc.uri)
 
   if (filePath && ANALYZER_EXTS.has(path.extname(filePath).toLowerCase())) {
-    diagnostics.push(...(await analyzerHost.diagnosticsFor(filePath, doc)))
+    diagnostics.push(...(await analyzerHost.diagnose(filePath, doc)))
   }
 
   void connection.sendDiagnostics({ uri: doc.uri, diagnostics })
@@ -482,7 +482,7 @@ async function reloadConfigs(): Promise<void> {
   await registry.rebuild()
   analyzerHost.seed(roots, exclude)
 
-  for (const meta of registry.metas()) {
+  for (const meta of registry.getMetas()) {
     analyzerHost.addMeta(meta)
   }
 
@@ -496,8 +496,8 @@ async function reloadConfigs(): Promise<void> {
 function publishConfigErrors(): void {
   const current = new Set<string>()
 
-  for (const error of configs.errors()) {
-    const open = openDocumentOf(error.file)
+  for (const error of configs.collectErrors()) {
+    const open = findOpenDocument(error.file)
     const uri = open?.uri ?? pathToFileURL(error.file).href
     const text = open?.getText() ?? NODE_CONFIG_HOST.readFile(error.file) ?? ""
     const at = TextDocument.create(uri, "jsonc", 0, text).positionAt(error.offset ?? 0)
@@ -537,16 +537,16 @@ function refreshAllDiagnostics(): void {
 
 // What a document's file can see: its package's scope (the package and its
 // dependencies) - the whole workspace for a file no package owns.
-async function context(doc: TextDocument): Promise<ILanguageContext> {
+async function createLanguageContext(doc: TextDocument): Promise<ILanguageContext> {
   const filePath = uriToPath(doc.uri)
 
   return {
-    index: registry.getIndex(analyzerHost.packageScope(filePath)),
+    index: registry.getIndex(analyzerHost.getPackageScope(filePath)),
     // The unresolved-reference family migrated to the shared analyzer (codes
     // HX_ANALYZER_0001-0003, severity from the same setting) - the legacy
     // in-service check stays off so findings are never doubled.
     unknownReferenceSeverity: undefined,
-    unusedEntrySeverity: toDiagnosticSeverity(configs.levelOf(UNUSED_ENTRY_CODE, "information", filePath)),
+    unusedEntrySeverity: toDiagnosticSeverity(configs.resolveLevel(UNUSED_ENTRY_CODE, "information", filePath)),
     ...(await analyzerHost.snapshot(filePath)),
   }
 }
@@ -578,7 +578,7 @@ function isConfigDocument(doc: TextDocument): boolean {
   return filePath !== undefined && isConfigFile(filePath)
 }
 
-function openDocumentOf(file: string): TextDocument | undefined {
+function findOpenDocument(file: string): TextDocument | undefined {
   const target = path.resolve(file)
 
   return documents.all().find((doc) => {

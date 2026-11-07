@@ -73,6 +73,10 @@ export abstract class PlatformComponent extends Component {
   }
 
   private applyBinding = (property: IComponentProperty): MaybePromise<void> => {
+    if (this.isDestroyed) {
+      return
+    }
+
     const targetFQPropertyName = this.context.components.getTargetFQPropertyName(this, property.name)
 
     // Subscribe before binding so the binder's initial write pushes the first
@@ -92,8 +96,12 @@ export abstract class PlatformComponent extends Component {
 
   // Re-resolves a surviving binding on a dimension switch. The view-sync
   // subscription stays put; the binder's rewrite flows the new value through it.
-  private refreshBinding = (property: IComponentProperty): void => {
-    this.context.binder.rebind(
+  private refreshBinding = (property: IComponentProperty): MaybePromise<void> => {
+    if (this.isDestroyed) {
+      return
+    }
+
+    return this.context.binder.rebind(
       this.context.components.getTargetFQPropertyName(this, property.name),
       property.binding,
       this.scopedParent?.fqName ?? "",

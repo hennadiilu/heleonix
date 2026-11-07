@@ -1,34 +1,54 @@
-import type { IThemeDriver } from "@heleonix/hx-core"
-import type { IThemeDefinition } from "@heleonix/hx-language"
+import type { IScheduler, ITheme, IThemeDriver } from "@heleonix/hx-core"
 import { WebAppHost } from "../host/WebAppHost"
 import type { StyleSheetElement } from "../host/StyleSheetElement"
 import { composeThemeArtifacts } from "./composeThemeArtifacts"
-import { interpolateValue } from "../styling/interpolateValue"
+import { composeThemeVariables } from "./composeThemeVariables"
 
 export class WebThemeDriver implements IThemeDriver {
   private artifactSheet: StyleSheetElement | undefined
 
+  private variables = new Set<string>()
+
   private readonly host: WebAppHost
 
-  public constructor(host: WebAppHost) {
+  private readonly scheduler: IScheduler
+
+  public constructor(host: WebAppHost, scheduler: IScheduler) {
     this.host = host
+    this.scheduler = scheduler
   }
 
-  // An alias publishes as a `var()` chain to the token it names, not as that
-  // token's value, so DevTools shows the chain and an overlay swaps one link.
-  public applyTokens(tokens: ReadonlyMap<string, string>): void {
-    for (const [name, value] of tokens) {
-      this.host.publishVariable(`--${name}`, interpolateValue(value))
-    }
-  }
-
-  public applyArtifacts(theme: IThemeDefinition): void {
-    this.artifactSheet ??= this.host.createSheet()
-
-    this.artifactSheet.textContent = composeThemeArtifacts(theme)
+  // Written in the commit phase, so a theme lands in the same frame as the
+  // styles and properties of the same dimension switch.
+  public apply(theme: ITheme): void {
+    this.scheduler.scheduleCommit(() => this.write(theme))
   }
 
   public clear(): void {
     this.artifactSheet = undefined
+
+    this.variables.clear()
+  }
+
+  // The theme replaces the previous one: a variable the new theme lacks is
+  // unpublished, so a dimension switch leaves nothing of the old theme behind.
+  private write(theme: ITheme): void {
+    const variables = composeThemeVariables(theme.variables)
+
+    for (const property of this.variables) {
+      if (!variables.has(property)) {
+        this.host.unpublishVariable(property)
+      }
+    }
+
+    this.variables = new Set(variables.keys())
+
+    for (const [property, value] of variables) {
+      this.host.publishVariable(property, value)
+    }
+
+    this.artifactSheet ??= this.host.createSheet()
+
+    this.artifactSheet.textContent = composeThemeArtifacts(theme)
   }
 }

@@ -16,7 +16,8 @@ export function createNodeTypeProgramHosts(
 
   for (const root of roots) {
     const found = options.projects ? findTypeProjects(root, options.projects, options.excludeDirs) : []
-    const rootHosts = found.length > 0 ? found.flatMap((config) => projects.hostsOf(config)) : projects.fallbackOf(root)
+    const rootHosts =
+      found.length > 0 ? found.flatMap((config) => projects.collectHosts(config)) : projects.findFallbackHosts(root)
 
     for (const host of rootHosts) {
       if (!hosts.includes(host)) {

@@ -13,7 +13,7 @@ describe("findWorkspacePackages", () => {
     fs.writeFileSync(target, typeof content === "string" ? content : JSON.stringify(content))
   }
 
-  const packagesOf = (dir: string): string[] | undefined =>
+  const findPackages = (dir: string): string[] | undefined =>
     findWorkspacePackages(path.join(root, dir))?.map((found) => path.relative(path.join(root, dir), found) || ".")
 
   beforeAll(() => {
@@ -41,17 +41,17 @@ describe("findWorkspacePackages", () => {
   })
 
   it("then reads pnpm's block and flow lists, honouring negations", () => {
-    expect(packagesOf("pnpm")?.sort()).toEqual([".", path.join("apps", "web"), path.join("packages", "ui")])
-    expect(packagesOf("flow")?.sort()).toEqual([".", path.join("apps", "web"), path.join("packages", "ui")])
+    expect(findPackages("pnpm")?.sort()).toEqual([".", path.join("apps", "web"), path.join("packages", "ui")])
+    expect(findPackages("flow")?.sort()).toEqual([".", path.join("apps", "web"), path.join("packages", "ui")])
   })
 
   it("then reads npm's and yarn's workspaces, and lerna's packages", () => {
-    expect(packagesOf("npm")?.sort()).toEqual([".", path.join("apps", "web"), path.join("packages", "ui")])
-    expect(packagesOf("yarn")?.sort()).toEqual([".", path.join("packages", "ui")])
-    expect(packagesOf("lerna")?.sort()).toEqual([".", path.join("apps", "web")])
+    expect(findPackages("npm")?.sort()).toEqual([".", path.join("apps", "web"), path.join("packages", "ui")])
+    expect(findPackages("yarn")?.sort()).toEqual([".", path.join("packages", "ui")])
+    expect(findPackages("lerna")?.sort()).toEqual([".", path.join("apps", "web")])
   })
 
   it("then declares nothing for a root without a workspace manifest", () => {
-    expect(packagesOf("none")).toBeUndefined()
+    expect(findPackages("none")).toBeUndefined()
   })
 })

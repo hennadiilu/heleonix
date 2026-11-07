@@ -1,22 +1,17 @@
-import type { IThemeDefinition } from "@heleonix/hx-language"
-import { composeKeyframes } from "../styling/composeKeyframes"
+import type { ITheme } from "@heleonix/hx-core"
 import { composeFontFace } from "./composeFontFace"
 import { composeCounterStyle } from "./composeCounterStyle"
 
-export function composeThemeArtifacts(
-  theme: Pick<IThemeDefinition, "keyframes" | "fontFaces" | "counterStyles">,
-): string {
+// Theme timelines are not among them: the style manager inserts each one a
+// component plays, under the id it rewrites the component's references to.
+export function composeThemeArtifacts(theme: Pick<ITheme, "fontFaces" | "counterStyles">): string {
   const artifacts: string[] = []
 
-  for (const [name, frames] of Object.entries(theme.keyframes ?? {})) {
-    artifacts.push(composeKeyframes(name, frames))
-  }
-
-  for (const descriptors of theme.fontFaces ?? []) {
+  for (const descriptors of Object.values(theme.fontFaces)) {
     artifacts.push(composeFontFace(descriptors))
   }
 
-  for (const [name, descriptors] of Object.entries(theme.counterStyles ?? {})) {
+  for (const [name, descriptors] of Object.entries(theme.counterStyles)) {
     artifacts.push(composeCounterStyle(name, descriptors))
   }
 

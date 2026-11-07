@@ -19,8 +19,8 @@ import { TextDocument } from "vscode-languageserver-textdocument"
 import { ILanguageContext } from "../ILanguageContext"
 import { ILanguageService } from "../ILanguageService"
 import { completeComponent } from "./componentCompletion"
-import { completeConverterAction, definitionConverterAction, hoverConverterAction } from "./converterActionFeature"
-import { definitionComponent } from "./componentDefinition"
+import { completeConverterAction, findConverterActionDefinition, hoverConverterAction } from "./converterActionFeature"
+import { findComponentDefinition } from "./componentDefinition"
 import { diagnoseComponent } from "./componentDiagnostics"
 import { hoverComponent } from "./componentHover"
 import { buildComponentSemanticTokens } from "./componentSemanticTokens"
@@ -44,11 +44,11 @@ export class ComponentLanguageService implements ILanguageService {
 
   private readonly scanCache = new XmlScanCache()
 
-  public diagnostics(doc: TextDocument, context: ILanguageContext): Diagnostic[] {
+  public diagnose(doc: TextDocument, context: ILanguageContext): Diagnostic[] {
     return diagnoseComponent(doc, this.scanCache.get(doc), context.index, context.unknownReferenceSeverity)
   }
 
-  public completion(doc: TextDocument, position: Position, context: ILanguageContext): CompletionItem[] {
+  public complete(doc: TextDocument, position: Position, context: ILanguageContext): CompletionItem[] {
     const scan = this.scanCache.get(doc)
     const registry = completeConverterAction(doc, doc.offsetAt(position), scan, context.converters, context.actions)
 
@@ -64,17 +64,17 @@ export class ComponentLanguageService implements ILanguageService {
     )
   }
 
-  public definition(doc: TextDocument, position: Position, context: ILanguageContext): Location | null {
+  public findDefinition(doc: TextDocument, position: Position, context: ILanguageContext): Location | null {
     const offset = doc.offsetAt(position)
     const scan = this.scanCache.get(doc)
 
     return (
-      definitionConverterAction(doc, offset, scan, context.converters, context.actions) ??
-      definitionComponent(offset, scan, context.components)
+      findConverterActionDefinition(doc, offset, scan, context.converters, context.actions) ??
+      findComponentDefinition(offset, scan, context.components)
     )
   }
 
-  public semanticTokens(doc: TextDocument): SemanticTokens {
+  public buildSemanticTokens(doc: TextDocument): SemanticTokens {
     return buildComponentSemanticTokens(doc, this.scanCache.get(doc))
   }
 

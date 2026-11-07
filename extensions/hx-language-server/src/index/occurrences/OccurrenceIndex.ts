@@ -21,7 +21,7 @@ export class OccurrenceIndex {
       const resolved: IResolvedOccurrence[] = []
 
       for (const raw of file.raw) {
-        for (const key of keysOf(raw, index)) {
+        for (const key of resolveKeys(raw, index)) {
           const occurrence: IResolvedOccurrence = {
             filePath: file.filePath,
             key,
@@ -38,15 +38,18 @@ export class OccurrenceIndex {
     }
   }
 
-  public definitionsAt(filePath: string, offset: number): Location[] {
-    return this.locationsOf(this.keysAt(filePath, offset), (role) => role === "definition")
+  public findDefinitionsAt(filePath: string, offset: number): Location[] {
+    return this.collectLocations(this.findKeysAt(filePath, offset), (role) => role === "definition")
   }
 
-  public referencesAt(filePath: string, offset: number, includeDeclaration: boolean): Location[] {
-    return this.locationsOf(this.keysAt(filePath, offset), (role) => role === "reference" || includeDeclaration)
+  public findReferencesAt(filePath: string, offset: number, includeDeclaration: boolean): Location[] {
+    return this.collectLocations(
+      this.findKeysAt(filePath, offset),
+      (role) => role === "reference" || includeDeclaration,
+    )
   }
 
-  private keysAt(filePath: string, offset: number): Set<string> {
+  private findKeysAt(filePath: string, offset: number): Set<string> {
     const keys = new Set<string>()
 
     for (const occurrence of this.byPath.get(filePath) ?? []) {
@@ -58,7 +61,7 @@ export class OccurrenceIndex {
     return keys
   }
 
-  private locationsOf(keys: Iterable<string>, accept: (role: IResolvedOccurrence["role"]) => boolean): Location[] {
+  private collectLocations(keys: Iterable<string>, accept: (role: IResolvedOccurrence["role"]) => boolean): Location[] {
     const locations: Location[] = []
     const seen = new Set<string>()
 
@@ -91,7 +94,7 @@ export class OccurrenceIndex {
   }
 }
 
-function keysOf(raw: IRawOccurrence, index: DefinitionIndex): string[] {
+function resolveKeys(raw: IRawOccurrence, index: DefinitionIndex): string[] {
   switch (raw.kind) {
     case "component":
       return [symbolKey.component(raw.name)]
@@ -109,7 +112,7 @@ function keysOf(raw: IRawOccurrence, index: DefinitionIndex): string[] {
       const components =
         raw.base.source === "components"
           ? raw.base.components
-          : index.entryReferrers("dictionary", raw.base.name, raw.base.entry)
+          : index.getEntryReferrers("dictionary", raw.base.name, raw.base.entry)
 
       const targets = raw.prefix
         ? index.resolveControlChain(components, raw.prefix.split(COMPONENT_NAME_SEGMENT_SEPARATOR).filter(Boolean))

@@ -20,15 +20,15 @@ export interface ILanguageService {
 
   readonly semanticTokensLegend?: SemanticTokensLegend
 
-  diagnostics(doc: TextDocument, context: ILanguageContext): Diagnostic[]
+  diagnose(doc: TextDocument, context: ILanguageContext): Diagnostic[]
 
-  completion?(doc: TextDocument, position: Position, context: ILanguageContext): CompletionItem[]
+  complete?(doc: TextDocument, position: Position, context: ILanguageContext): CompletionItem[]
 
   hover?(doc: TextDocument, position: Position, context: ILanguageContext): Hover | null
 
-  definition?(doc: TextDocument, position: Position, context: ILanguageContext): Location | null
+  findDefinition?(doc: TextDocument, position: Position, context: ILanguageContext): Location | null
 
-  semanticTokens?(doc: TextDocument): SemanticTokens
+  buildSemanticTokens?(doc: TextDocument): SemanticTokens
 
   onClose?(uri: string): void
 }

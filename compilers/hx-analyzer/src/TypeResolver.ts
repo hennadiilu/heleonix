@@ -43,7 +43,7 @@ export class TypeResolver {
   private readonly discoverable: (fileName: string) => boolean
 
   // Style qualifiers found by the most recent `discover()` scan (collected in
-  // the same pass as converters/actions; read via `qualifiers()`).
+  // the same pass as converters/actions; read via `getQualifiers()`).
   private lastQualifiers: IDiscoveredQualifier[] = []
 
   // Programmatic components found by the most recent `discover()` scan.
@@ -61,11 +61,11 @@ export class TypeResolver {
     this.discoverable = discoverable
   }
 
-  public qualifiers(): IDiscoveredQualifier[] {
+  public getQualifiers(): IDiscoveredQualifier[] {
     return this.lastQualifiers
   }
 
-  public components(): IDiscoveredComponent[] {
+  public getComponents(): IDiscoveredComponent[] {
     return this.lastComponents
   }
 
@@ -74,7 +74,7 @@ export class TypeResolver {
     const byProject = new Map<IProject, ITypeRequest[]>()
 
     for (const request of requests) {
-      const project = this.ownerOf(request.dir)
+      const project = this.findOwner(request.dir)
 
       if (project) {
         byProject.set(project, [...(byProject.get(project) ?? []), request])
@@ -138,7 +138,7 @@ export class TypeResolver {
 
   // A request belongs to the project with the deepest directory containing it,
   // so a file is typed by its own package's compiler options.
-  private ownerOf(dir: string): IProject | undefined {
+  private findOwner(dir: string): IProject | undefined {
     let owner = this.projects[0]
     let depth = -1
 
@@ -320,7 +320,7 @@ function matchBase(
   type: ts.Type,
   checker: ts.TypeChecker,
 ): { base: "Converter" | "Action" | "StyleQualifier" | "Component"; args: readonly ts.Type[] } | undefined {
-  const stack = [...baseTypes(type, [], checker)]
+  const stack = [...resolveBaseTypes(type, [], checker)]
   const seen = new Set<ts.Symbol>()
 
   while (stack.length > 0) {
@@ -339,13 +339,13 @@ function matchBase(
       seen.add(current.type.symbol)
     }
 
-    stack.push(...baseTypes(current.type, current.args, checker))
+    stack.push(...resolveBaseTypes(current.type, current.args, checker))
   }
 
   return undefined
 }
 
-function baseTypes(type: ts.Type, args: readonly ts.Type[], checker: ts.TypeChecker): readonly IBaseType[] {
+function resolveBaseTypes(type: ts.Type, args: readonly ts.Type[], checker: ts.TypeChecker): readonly IBaseType[] {
   const declared = isTypeReference(type) ? type.target : type
 
   if (!declared.isClassOrInterface()) {
@@ -456,7 +456,7 @@ function resolveQualifierArgs(type: ts.Type, checker: ts.TypeChecker, location: 
 
   for (const symbol of checker.getPropertiesOfType(type)) {
     const declared = checker.getTypeOfSymbolAtLocation(symbol, location)
-    const kind = refKindOf(checker.getNonNullableType(declared))
+    const kind = getRefKind(checker.getNonNullableType(declared))
 
     if (kind) {
       refKinds.set(symbol.getName(), kind)
@@ -470,7 +470,7 @@ function resolveQualifierArgs(type: ts.Type, checker: ts.TypeChecker, location: 
   })
 }
 
-function refKindOf(type: ts.Type): QualifierRefKind | undefined {
+function getRefKind(type: ts.Type): QualifierRefKind | undefined {
   switch (type.aliasSymbol?.getName()) {
     case "PropertyRef":
       return "property"
@@ -497,7 +497,7 @@ function classify(
     return { kind: "unknown", isFunction: true }
   }
 
-  const literals = stringLiteralUnion(type)
+  const literals = collectStringLiterals(type)
 
   if (literals) {
     return { kind: "enum", enumValues: literals, isFunction: false }
@@ -526,7 +526,7 @@ function classify(
   return { kind: "unknown", isFunction: false }
 }
 
-function stringLiteralUnion(type: ts.Type): string[] | undefined {
+function collectStringLiterals(type: ts.Type): string[] | undefined {
   if (!type.isUnion()) {
     return type.isStringLiteral() ? [type.value] : undefined
   }

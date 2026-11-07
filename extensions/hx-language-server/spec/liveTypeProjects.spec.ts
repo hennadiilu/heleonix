@@ -12,7 +12,7 @@ export abstract class StyleQualifier<TArgs = object> {
   declare protected readonly args: TArgs
 }
 `
-const converter = (name: string): string => `import { Converter } from "./bases"
+const createConverterSource = (name: string): string => `import { Converter } from "./bases"
 export class TruncateConverter extends Converter<string, string, { length: number }> {
   static readonly hxName = "${name}"
   async format(value: string) { return value }
@@ -43,7 +43,7 @@ function createWorkspace(): string {
     references: [{ path: "./tools" }],
   })
   write("app/src/bases.ts", BASES)
-  write("app/src/TruncateConverter.ts", converter("Truncate"))
+  write("app/src/TruncateConverter.ts", createConverterSource("Truncate"))
   write("app/src/Card.hxs", "color: red;\n")
   write("app/tools/tsconfig.json", { include: ["*.ts"] })
   write("app/tools/build.ts", "export const build = 1\n")
@@ -57,7 +57,7 @@ function createWorkspace(): string {
     schemaVersion: 1,
     package: "@acme/ui",
     converters: [{ name: "Stale", params: [] }],
-    themeTokens: { "Ui.gap": "4px" },
+    themes: [{ name: "Theme", dimension: {}, tokens: { "Ui.gap": "4px" } }],
   })
   write("packages/ui/tsconfig.json", { compilerOptions: { strict: true }, include: ["src"] })
   write("packages/ui/src/bases.ts", BASES)
@@ -85,7 +85,7 @@ function createWorkspace(): string {
   return root
 }
 
-function seeded(root: string, linkedPackages: boolean): AnalyzerHost {
+function createSeededHost(root: string, linkedPackages: boolean): AnalyzerHost {
   const host = new AnalyzerHost(
     new WorkspaceConfigs({ severity: {}, typescript: { ...DEFAULT_TYPESCRIPT_SETTINGS, linkedPackages } }),
   )
@@ -95,7 +95,7 @@ function seeded(root: string, linkedPackages: boolean): AnalyzerHost {
   return host
 }
 
-function appFile(root: string): string {
+function getAppFile(root: string): string {
   return path.join(root, "app", "src", "Card.hxs")
 }
 
@@ -107,28 +107,31 @@ describe("AnalyzerHost over linked workspace packages", () => {
   })
 
   it("then reads a linked package's classes from its TypeScript sources", async () => {
-    const snapshot = await seeded(root, true).snapshot(appFile(root))
+    const snapshot = await createSeededHost(root, true).snapshot(getAppFile(root))
 
     expect(snapshot.qualifiers.map((qualifier) => qualifier.name)).toContain("Tone")
     expect(snapshot.converters.map((found) => found.name)).toContain("Truncate")
   })
 
   it("then drops the class contracts a linked package's meta carries, keeping the rest and installed packages'", async () => {
-    const snapshot = await seeded(root, true).snapshot(appFile(root))
+    const snapshot = await createSeededHost(root, true).snapshot(getAppFile(root))
 
     expect(snapshot.converters.map((found) => found.name).sort()).toEqual(["Installed", "Truncate"])
     expect(snapshot.themeTokens.get("Ui.gap")).toBe("4px")
   })
 
   it("then reads no linked package unless asked, keeping its meta whole", async () => {
-    const snapshot = await seeded(root, false).snapshot(appFile(root))
+    const snapshot = await createSeededHost(root, false).snapshot(getAppFile(root))
 
     expect(snapshot.qualifiers.map((qualifier) => qualifier.name)).not.toContain("Tone")
     expect(snapshot.converters.map((found) => found.name)).toEqual(["Installed", "Stale", "Truncate"])
   })
 
   it("then watches each workspace folder and linked package once", () => {
-    expect(seeded(root, true).typeProjectDirs()).toEqual([path.join(root, "app"), path.join(root, "packages", "ui")])
+    expect(createSeededHost(root, true).collectTypeProjectDirs()).toEqual([
+      path.join(root, "app"),
+      path.join(root, "packages", "ui"),
+    ])
   })
 })
 
@@ -141,17 +144,20 @@ describe("AnalyzerHost after a TypeScript source changes", () => {
   })
 
   it("then re-reads it once told the types changed", async () => {
-    const host = seeded(root, true)
+    const host = createSeededHost(root, true)
     const later = new Date(Date.now() + 5000)
 
-    await host.snapshot(appFile(root))
-    fs.writeFileSync(converterPath, converter("Shorten"))
+    await host.snapshot(getAppFile(root))
+    fs.writeFileSync(converterPath, createConverterSource("Shorten"))
     fs.utimesSync(converterPath, later, later)
 
-    expect((await host.snapshot(appFile(root))).converters.map((found) => found.name)).toContain("Truncate")
+    expect((await host.snapshot(getAppFile(root))).converters.map((found) => found.name)).toContain("Truncate")
 
-    host.typesChanged()
-    expect((await host.snapshot(appFile(root))).converters.map((found) => found.name)).toEqual(["Installed", "Shorten"])
+    host.invalidateScopes()
+    expect((await host.snapshot(getAppFile(root))).converters.map((found) => found.name)).toEqual([
+      "Installed",
+      "Shorten",
+    ])
   })
 })
 
@@ -181,7 +187,7 @@ describe("AnalyzerHost in a monorepo opened at its root, with the default settin
     write("apps/web/tsconfig.json", { files: [], references: [{ path: "./tsconfig.app.json" }] })
     write("apps/web/tsconfig.app.json", { compilerOptions: { strict: true }, include: ["src"] })
     write("apps/web/src/bases.ts", BASES)
-    write("apps/web/src/TruncateConverter.ts", converter("Truncate"))
+    write("apps/web/src/TruncateConverter.ts", createConverterSource("Truncate"))
     write("apps/web/src/Card.hxs", "color: red;\n")
     write("apps/web/src/Brand.hxt", "Brand { accent: red; }")
     write("apps/admin/package.json", { name: "admin" })
@@ -197,11 +203,11 @@ describe("AnalyzerHost in a monorepo opened at its root, with the default settin
        }`,
     )
     write("packages/ui/src/Badge.hxs", "color: red;\n")
-    write("packages/ui/spec/FakeConverter.ts", converter("Fake").replace("./bases", "../src/bases"))
+    write("packages/ui/spec/FakeConverter.ts", createConverterSource("Fake").replace("./bases", "../src/bases"))
     write("packages/util/package.json", { name: "@acme/util" })
     write("packages/util/tsconfig.json", { compilerOptions: { strict: true }, include: ["src"] })
     write("packages/util/src/bases.ts", BASES)
-    write("packages/util/src/HelperConverter.ts", converter("Helper"))
+    write("packages/util/src/HelperConverter.ts", createConverterSource("Helper"))
 
     host = new AnalyzerHost()
     host.seed([root], new Set(["node_modules", "dist", "temp", "out"]))
@@ -238,6 +244,6 @@ describe("AnalyzerHost in a monorepo opened at its root, with the default settin
   })
 
   it("then watches the workspace folder for new projects", () => {
-    expect(host.typeProjectDirs()).toEqual([root])
+    expect(host.collectTypeProjectDirs()).toEqual([root])
   })
 })

@@ -44,7 +44,7 @@ export class PackageGraph {
 
     // A root opened inside a package (a source folder) belongs to that package.
     for (const root of roots) {
-      const owner = nearestPackageDir(root)
+      const owner = findNearestPackageDir(root)
 
       if (owner) {
         dirs.add(owner)
@@ -54,7 +54,7 @@ export class PackageGraph {
     this.nodes = [...dirs]
       .sort((a, b) => b.length - a.length)
       .map((dir) => {
-        const name = this.manifestOf(dir)?.name
+        const name = this.loadManifest(dir)?.name
         const node: IPackageNode = { dir, external: false, ...(typeof name === "string" ? { name } : {}) }
 
         if (node.name !== undefined && !this.byName.has(node.name)) {
@@ -65,7 +65,7 @@ export class PackageGraph {
       })
 
     for (const node of this.nodes) {
-      this.closureOf(node)
+      this.getClosure(node)
     }
 
     const all = [...this.nodes, ...this.externals.values()]
@@ -74,46 +74,47 @@ export class PackageGraph {
   }
 
   /** The packages linked in from outside the workspace that some workspace package depends on. */
-  public externalPackages(): IPackageNode[] {
+  public getExternalPackages(): IPackageNode[] {
     return [...this.externals.values()]
   }
 
   /** The names of the packages whose sources the workspace holds or links in. */
-  public packageNames(external: boolean): Set<string> {
+  public getPackageNames(external: boolean): Set<string> {
     const nodes = external ? this.externals.values() : this.nodes
 
     return new Set([...nodes].flatMap((node) => (node.name === undefined ? [] : [node.name])))
   }
 
-  public ownerOf(filePath: string): IPackageNode | undefined {
+  public findOwner(filePath: string): IPackageNode | undefined {
     const resolved = path.resolve(filePath)
 
     return this.nodes.find((node) => isWithin(node.dir, resolved))
   }
 
   /** The package holding a file: a workspace package, or one linked in from outside. */
-  public packageOf(filePath: string): IPackageNode | undefined {
+  public findPackage(filePath: string): IPackageNode | undefined {
     const resolved = path.resolve(filePath)
 
-    return this.ownerOf(resolved) ?? [...this.externals.values()].find((node) => isWithin(node.dir, resolved))
+    return this.findOwner(resolved) ?? [...this.externals.values()].find((node) => isWithin(node.dir, resolved))
   }
 
   /** Whether a package is `name` or lists it as a dependency of any kind, itself or through its dependencies here. */
   public reaches(node: IPackageNode, name: string): boolean {
-    return this.closureOf(node).packages.some(
+    return this.getClosure(node).packages.some(
       (member) =>
-        member.name === name || dependencyNames(this.manifestOf(member.dir), OWN_DEPENDENCY_FIELDS).includes(name),
+        member.name === name ||
+        collectDependencyNames(this.loadManifest(member.dir), OWN_DEPENDENCY_FIELDS).includes(name),
     )
   }
 
   /** The scope of a file - its package's - or the whole workspace for a file no package holds. */
-  public scopeOf(filePath?: string): IPackageScope {
-    const owner = filePath === undefined ? undefined : this.packageOf(filePath)
+  public getScope(filePath?: string): IPackageScope {
+    const owner = filePath === undefined ? undefined : this.findPackage(filePath)
 
-    return owner ? this.closureOf(owner) : this.workspace
+    return owner ? this.getClosure(owner) : this.workspace
   }
 
-  private closureOf(owner: IPackageNode): IPackageScope {
+  private getClosure(owner: IPackageNode): IPackageScope {
     let scope = this.scopes.get(owner.dir)
 
     if (scope) {
@@ -125,8 +126,8 @@ export class PackageGraph {
     for (let i = 0; i < packages.length; i++) {
       const fields = i === 0 ? OWN_DEPENDENCY_FIELDS : DEPENDENCY_FIELDS
 
-      for (const name of dependencyNames(this.manifestOf(packages[i].dir), fields)) {
-        const dependency = this.byName.get(name) ?? this.linkedOf(packages[i].dir, name)
+      for (const name of collectDependencyNames(this.loadManifest(packages[i].dir), fields)) {
+        const dependency = this.byName.get(name) ?? this.findLinked(packages[i].dir, name)
 
         if (dependency && !packages.includes(dependency)) {
           packages.push(dependency)
@@ -140,7 +141,7 @@ export class PackageGraph {
       key: owner.dir,
       packages,
       contains: (filePath) => {
-        const node = this.packageOf(filePath)
+        const node = this.findPackage(filePath)
 
         return node !== undefined && members.has(node)
       },
@@ -150,12 +151,12 @@ export class PackageGraph {
     return scope
   }
 
-  private linkedOf(fromDir: string, name: string): IPackageNode | undefined {
+  private findLinked(fromDir: string, name: string): IPackageNode | undefined {
     if (!this.linkedPackages) {
       return undefined
     }
 
-    const target = linkedPackageDir(fromDir, name)
+    const target = findLinkedPackageDir(fromDir, name)
 
     if (!target) {
       return undefined
@@ -164,7 +165,7 @@ export class PackageGraph {
     let node = this.nodes.find((candidate) => candidate.dir === target) ?? this.externals.get(target)
 
     if (!node) {
-      const manifestName = this.manifestOf(target)?.name
+      const manifestName = this.loadManifest(target)?.name
 
       node = { dir: target, external: true, name: typeof manifestName === "string" ? manifestName : name }
       this.externals.set(target, node)
@@ -173,7 +174,7 @@ export class PackageGraph {
     return node
   }
 
-  private manifestOf(dir: string): PackageJson | undefined {
+  private loadManifest(dir: string): PackageJson | undefined {
     if (!this.manifests.has(dir)) {
       let manifest: PackageJson | undefined
 
@@ -190,7 +191,7 @@ export class PackageGraph {
   }
 }
 
-function dependencyNames(manifest: PackageJson | undefined, fields: readonly (keyof PackageJson)[]): string[] {
+function collectDependencyNames(manifest: PackageJson | undefined, fields: readonly (keyof PackageJson)[]): string[] {
   const names: string[] = []
 
   for (const field of fields) {
@@ -204,12 +205,12 @@ function dependencyNames(manifest: PackageJson | undefined, fields: readonly (ke
   return names
 }
 
-function linkedPackageDir(fromDir: string, name: string): string | undefined {
+function findLinkedPackageDir(fromDir: string, name: string): string | undefined {
   for (let current = fromDir; ; current = path.dirname(current)) {
     const candidate = path.join(current, NODE_MODULES, name)
 
     if (fs.existsSync(path.join(candidate, PACKAGE_FILE))) {
-      const target = realPath(candidate)
+      const target = resolveRealPath(candidate)
 
       return target.split(/[\\/]/).includes(NODE_MODULES) ? undefined : target
     }
@@ -220,7 +221,7 @@ function linkedPackageDir(fromDir: string, name: string): string | undefined {
   }
 }
 
-function nearestPackageDir(fromDir: string): string | undefined {
+function findNearestPackageDir(fromDir: string): string | undefined {
   for (let current = path.resolve(fromDir); ; current = path.dirname(current)) {
     if (fs.existsSync(path.join(current, PACKAGE_FILE))) {
       return current
@@ -238,7 +239,7 @@ function isWithin(parent: string, child: string): boolean {
   return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)
 }
 
-function realPath(target: string): string {
+function resolveRealPath(target: string): string {
   try {
     return fs.realpathSync.native(target)
   } catch {

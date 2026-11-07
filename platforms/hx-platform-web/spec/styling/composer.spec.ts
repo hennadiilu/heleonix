@@ -4,25 +4,21 @@ import {
   composeSelector,
   composeRule,
   composeKeyframes,
-  vendorPrefixes,
+  getVendorPrefixes,
   declarationsToCss,
 } from "@heleonix/hx-platform-web"
 
 describe("interpolateValue", () => {
-  it("then turns theme and state sources into var() chains, keeping literals", () => {
-    expect(interpolateValue("10px {someProp} {$Colors.Roles.Primary.bg}")).toBe(
-      "10px var(--hx--some-prop) var(--hx-colors-roles-primary-bg)",
-    )
+  it("then reads each source from the variable its id names, keeping literals", () => {
+    expect(interpolateValue("10px {hx-p} {hx-bg}")).toBe("10px var(--hx-p) var(--hx-bg)")
   })
 
   it("then wraps a source glued to a unit in calc()", () => {
-    expect(interpolateValue("{someProp}px")).toBe("calc(var(--hx--some-prop) * 1px)")
+    expect(interpolateValue("{hx-p}px {hx-q}%")).toBe("calc(var(--hx-p) * 1px) calc(var(--hx-q) * 1%)")
   })
 
   it("then interpolates each source inside a function, preserving punctuation", () => {
-    expect(interpolateValue("light-dark({$Palette.Neutral.t10}, {$Palette.Neutral.t100})")).toBe(
-      "light-dark(var(--hx-palette-neutral-t10), var(--hx-palette-neutral-t100))",
-    )
+    expect(interpolateValue("light-dark({hx-n10}, {hx-n100})")).toBe("light-dark(var(--hx-n10), var(--hx-n100))")
   })
 })
 
@@ -46,9 +42,9 @@ describe("composeRule", () => {
       composeRule({
         id: "hx-abc",
         conditions: [{ pseudo: "Hover" }],
-        declarations: { color: "{$Colors.Text.default}", padding: "4px" },
+        declarations: { color: "{hx-text}", padding: "4px" },
       }),
-    ).toBe(".hx-abc:hover { color: var(--hx-colors-text-default); padding: 4px; }")
+    ).toBe(".hx-abc:hover { color: var(--hx-text); padding: 4px; }")
   })
 
   it("then wraps the rule in @media for an environment condition, keeping the resolved query", () => {
@@ -85,23 +81,23 @@ describe("composeKeyframes", () => {
   it("then serializes each frame selector with interpolated declarations", () => {
     const frames = {
       "from, to": { transform: "scale(1)" },
-      "50%": { transform: "scale({pulseScale})" },
+      "50%": { transform: "scale({hx-scale})" },
     }
 
-    expect(composeKeyframes("hx-Button-pulse", frames)).toBe(
-      "@keyframes hx-Button-pulse { from, to { transform: scale(1); } 50% { transform: scale(var(--hx--pulse-scale)); } }",
+    expect(composeKeyframes("hx-k1", frames)).toBe(
+      "@keyframes hx-k1 { from, to { transform: scale(1); } 50% { transform: scale(var(--hx-scale)); } }",
     )
   })
 })
 
 describe("vendorPrefixes / declarationsToCss", () => {
   it("then emits a -webkit- alias ahead of a prefixed property, interpolating the value", () => {
-    expect(declarationsToCss({ "user-select": "none", color: "{$Colors.Text.default}" })).toBe(
-      "-webkit-user-select: none; user-select: none; color: var(--hx-colors-text-default);",
+    expect(declarationsToCss({ "user-select": "none", color: "{hx-text}" })).toBe(
+      "-webkit-user-select: none; user-select: none; color: var(--hx-text);",
     )
   })
 
   it("then returns no prefixes for an unprefixed property", () => {
-    expect(vendorPrefixes("color")).toEqual([])
+    expect(getVendorPrefixes("color")).toEqual([])
   })
 })

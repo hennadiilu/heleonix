@@ -16,6 +16,7 @@ import {
   type IMetaDocument,
   type IQualifierDefinition,
   type IThemeDefinition,
+  type IThemeMetaEntry,
 } from "@heleonix/hx-language"
 import { buildMeta } from "./buildMeta"
 import { CompiledAssets } from "./CompiledAssets"
@@ -33,7 +34,7 @@ interface IHeaderedComponent {
 }
 
 /**
- * A package's `hx.meta.json`: the docs, component contracts, theme tokens and control names of its sources, and
+ * A package's `hx.meta.json`: the docs, component contracts, themes and control names of its sources, and
  * the converters, actions, style qualifiers and programmatic components its own TypeScript declares - what a
  * consuming package validates against without reading the sources. Reused across rebuilds.
  */
@@ -50,27 +51,27 @@ export class PackageMetaBuilder {
 
   public async build(sources: readonly IAssetFile[]): Promise<{ meta: IMetaDocument; failures: IMetaFailure[] }> {
     const docs: IDocsEntry[] = []
-    const themeTokens: Record<string, string> = {}
+    const themes: IThemeMetaEntry[] = []
     const controls = new Map<string, Set<string>>()
     const headered: IHeaderedComponent[] = []
     const failures: IMetaFailure[] = []
 
     for (const asset of sources) {
       try {
-        const entry = this.compiled.docs(asset)
+        const entry = this.compiled.compileDocs(asset)
 
         if (entry) {
           docs.push(entry)
         }
 
         if (asset.ext === EXT_TEMPLATE) {
-          const header = this.compiled.header(asset)
+          const header = this.compiled.compileHeader(asset)
 
           if (header) {
             headered.push({ name: asset.name, dimension: asset.dimension, dir: path.dirname(asset.absPath), header })
           }
 
-          const definition = (await this.compiled.definition(asset)) as IComponentDefinition
+          const definition = (await this.compiled.compileDefinition(asset)) as IComponentDefinition
           const names = controls.get(asset.name) ?? new Set<string>()
 
           for (const control of collectControlNames(definition.children ?? [])) {
@@ -79,9 +80,22 @@ export class PackageMetaBuilder {
 
           controls.set(asset.name, names)
         } else if (asset.ext === EXT_THEME) {
-          const definition = (await this.compiled.definition(asset)) as IThemeDefinition
+          const definition = (await this.compiled.compileDefinition(asset)) as IThemeDefinition
+          const entry: IThemeMetaEntry = {
+            name: asset.name,
+            dimension: asset.dimension,
+            tokens: flattenThemeTokens(definition.tokens),
+          }
 
-          Object.assign(themeTokens, flattenThemeTokens(definition.groups))
+          if (definition.usage) {
+            entry.usage = definition.usage
+          }
+
+          if (definition.base) {
+            entry.base = definition.base
+          }
+
+          themes.push(entry)
         }
       } catch (error) {
         failures.push({ file: asset.absPath, message: (error as Error).message })
@@ -92,10 +106,10 @@ export class PackageMetaBuilder {
     const meta = buildMeta(
       {
         docs,
-        components: [...this.componentEntries(headered, controls), ...classes.components],
+        components: [...this.buildComponentEntries(headered, controls), ...classes.components],
         converters: classes.converters,
         actions: classes.actions,
-        themeTokens,
+        themes,
         qualifiers: classes.qualifiers,
       },
       readPackageInfo(this.context),
@@ -125,7 +139,7 @@ export class PackageMetaBuilder {
       }
     }
 
-    for (const found of this.resolver.qualifiers()) {
+    for (const found of this.resolver.getQualifiers()) {
       if (found.hasHxName) {
         qualifiers.push({ name: found.name, args: found.args })
       }
@@ -133,7 +147,7 @@ export class PackageMetaBuilder {
 
     // Programmatic components (classes extending `Component<TProps, TEvents>`) ship
     // their resolved contract so consuming packages validate them too.
-    for (const found of this.resolver.components()) {
+    for (const found of this.resolver.getComponents()) {
       if (!found.hasHxName) {
         continue
       }
@@ -158,7 +172,7 @@ export class PackageMetaBuilder {
     return { converters, actions, qualifiers, components }
   }
 
-  private componentEntries(
+  private buildComponentEntries(
     headered: readonly IHeaderedComponent[],
     controls: ReadonlyMap<string, Set<string>>,
   ): IComponentMetaEntry[] {

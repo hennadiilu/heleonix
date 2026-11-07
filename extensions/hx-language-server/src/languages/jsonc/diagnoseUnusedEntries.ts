@@ -6,7 +6,7 @@ import { DefinitionIndex } from "../../index/DefinitionIndex"
 import { makeDiagnostic } from "../../lsp/makeDiagnostic"
 import { UNUSED_ENTRY_CODE } from "../../lsp/UNUSED_ENTRY_CODE"
 import { REFERENCE_MESSAGES } from "../../references/referenceMessages"
-import { definitionName } from "./definitionName"
+import { extractDefinitionName } from "./extractDefinitionName"
 
 export function diagnoseUnusedEntries(
   doc: TextDocument,
@@ -21,7 +21,7 @@ export function diagnoseUnusedEntries(
     return
   }
 
-  const name = definitionName(doc.uri)
+  const name = extractDefinitionName(doc.uri)
 
   for (const entry of entries) {
     if (!index.isEntryUsed(kind, name, entry.key)) {

@@ -24,6 +24,12 @@ export const Errors = {
     code: "HX_CORE_0101",
     ...(DEV && { message: "The root element of the application was not found in the DOM by the selector: '{0}'." }),
   },
+  noRootHost: {
+    code: "HX_CORE_0102",
+    ...(DEV && {
+      message: "The application published a theme or style while it had no root host (before start or after stop).",
+    }),
+  },
 
   // Component errors 0200-0299
   componentCreation: {
@@ -45,6 +51,10 @@ export const Errors = {
   invalidOverrideComponent: {
     code: "HX_CORE_0204",
     ...(DEV && { message: "Component override resolved to an unknown component: '{0}' (for target '{1}')." }),
+  },
+  staleComponent: {
+    code: "HX_CORE_0205",
+    ...(DEV && { message: "The '{0}' component belongs to an application run that has already stopped." }),
   },
 
   // Dictionary errors 0300-0399
@@ -103,5 +113,15 @@ export const Errors = {
   invalidDimensionValue: {
     code: "HX_CORE_0901",
     ...(DEV && { message: "The '{0}' value is not declared for the '{1}' dimension. Declared values: {2}." }),
+  },
+
+  // Theme errors 1000-1099
+  unknownThemeBase: {
+    code: "HX_CORE_1000",
+    ...(DEV && { message: "The '{0}' theme, the base of the '{1}' theme, is unknown (probably it was not provided)." }),
+  },
+  themeBaseCycle: {
+    code: "HX_CORE_1001",
+    ...(DEV && { message: "Themes are built on each other in a cycle: {0}." }),
   },
 } as const satisfies Record<string, IErrorInfo>

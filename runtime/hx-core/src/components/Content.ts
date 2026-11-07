@@ -49,7 +49,7 @@ export class Content extends Component {
 
       await this.applyBinding(newProp)
     } else if (oldProp && newProp) {
-      this.context.binder.rebind(
+      await this.context.binder.rebind(
         this.context.components.getTargetFQPropertyName(this, newProp.name),
         newProp.binding,
         this.scopedParent?.fqName ?? "",

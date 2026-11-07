@@ -13,7 +13,7 @@ it drives stay usable anywhere.
 - `resolveBuildSettings(context, options?, host?)` - a build's settings: the bundler plugin's options over the
   package's configuration over the defaults.
 - `buildLevelOf(code, own, settings)` - how a build reports a finding: `error`, `warning`, or not at all.
-- `configReportOf(lookup)` - a configuration's load error as a build error, with its line and column.
+- `createConfigReport(lookup)` - a configuration's load error as a build error, with its line and column.
 - `findWorkspacePackages(root)` - the packages a workspace manifest declares.
 
 ## Building a package
@@ -22,7 +22,7 @@ it drives stay usable anywhere.
 - `compileAsset` - a source's definition; `CompiledAssets` - definitions, docs and headers cached per change.
 - `generateDefinitionSource`, `generateDefinitionDeclarations` - the definition-source modules an application
   registers.
-- `packageTypeHosts(context, settings)` - the package's own TypeScript projects.
+- `createPackageTypeHosts(context, settings)` - the package's own TypeScript projects.
 - `PackageValidation` - the analysis editors run, across rebuilds, reported at build levels.
 - `PackageMetaBuilder` - the package's `hx.meta.json`: its sources' docs, contracts, theme tokens and controls, and
   the converters, actions, style qualifiers and programmatic components its TypeScript declares.
@@ -31,7 +31,7 @@ it drives stay usable anywhere.
 ## Writing an integration
 
 A bundler plugin resolves its settings once and again whenever a file in `settings.lookup.files` or
-`settings.lookup.missing` changes (registering both as watch dependencies), reports `configReportOf(settings.lookup)`
+`settings.lookup.missing` changes (registering both as watch dependencies), reports `createConfigReport(settings.lookup)`
 as an error, scans and compiles the sources, and - when validating or emitting a manifest - shares one
 `PackageValidation` and `PackageMetaBuilder` per settings across rebuilds. `@heleonix/hx-webpack-plugin` is the
 reference integration.

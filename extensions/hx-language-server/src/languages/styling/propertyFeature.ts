@@ -1,9 +1,9 @@
 import { CompletionItem, CompletionItemKind } from "vscode-languageserver"
 import { TextDocument } from "vscode-languageserver-textdocument"
 import type { IComponentInfo } from "@heleonix/hx-analyzer"
-import { completionItem } from "../../lsp/completionItem"
-import { replaceRange } from "../../lsp/replaceRange"
-import { openBraceBefore } from "./openBraceBefore"
+import { createCompletionItem } from "../../lsp/createCompletionItem"
+import { createReplaceRange } from "../../lsp/createReplaceRange"
+import { findOpenBraceBefore } from "./findOpenBraceBefore"
 
 const PROPERTY_PREFIX = /^[A-Za-z_]?\w*$/
 
@@ -19,7 +19,7 @@ export function completeProperty(
   componentName: string,
 ): CompletionItem[] | undefined {
   const text = doc.getText()
-  const open = openBraceBefore(text, offset)
+  const open = findOpenBraceBefore(text, offset)
   const typed = open < 0 ? "" : text.slice(open + 1, offset)
 
   if (open < 0 || !PROPERTY_PREFIX.test(typed) || !readsProperty(text, open)) {
@@ -27,9 +27,9 @@ export function completeProperty(
   }
 
   const members = components.find((component) => component.name === componentName)?.members ?? []
-  const range = replaceRange(doc, offset, typed.length)
+  const range = createReplaceRange(doc, offset, typed.length)
 
-  return members.map((member) => completionItem(member.name, CompletionItemKind.Field, range, member.docs))
+  return members.map((member) => createCompletionItem(member.name, CompletionItemKind.Field, range, member.docs))
 }
 
 // Walks the line the way the style parser reads a node: a `:` after a property

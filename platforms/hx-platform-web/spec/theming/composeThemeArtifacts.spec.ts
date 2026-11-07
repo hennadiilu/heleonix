@@ -17,21 +17,16 @@ describe("composeCounterStyle", () => {
 })
 
 describe("composeThemeArtifacts", () => {
-  it("then emits keyframes, font-faces and counter-styles in that order", () => {
-    const css = composeThemeArtifacts({
-      keyframes: { pulse: { "50%": { transform: "scale({pulseScale})" } } },
-      fontFaces: [{ "font-family": '"Inter"', src: "url(/inter.woff2)" }],
-      counterStyles: { thumbs: { system: "cyclic" } },
-    })
-
-    expect(css).toBe(
-      "@keyframes pulse { 50% { transform: scale(var(--hx--pulse-scale)); } }\n" +
-        '@font-face { font-family: "Inter"; src: url(/inter.woff2); }\n' +
-        "@counter-style thumbs { system: cyclic; }",
-    )
+  it("then emits font-faces and counter-styles in that order", () => {
+    expect(
+      composeThemeArtifacts({
+        fontFaces: { "font-family: inter": { "font-family": '"Inter"', src: "url(/inter.woff2)" } },
+        counterStyles: { thumbs: { system: "cyclic" } },
+      }),
+    ).toBe('@font-face { font-family: "Inter"; src: url(/inter.woff2); }\n@counter-style thumbs { system: cyclic; }')
   })
 
   it("then yields an empty string when the theme has no artifacts", () => {
-    expect(composeThemeArtifacts({})).toBe("")
+    expect(composeThemeArtifacts({ fontFaces: {}, counterStyles: {} })).toBe("")
   })
 })

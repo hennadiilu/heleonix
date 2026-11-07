@@ -238,6 +238,9 @@ importers:
       '@heleonix/hx-language':
         specifier: workspace:*
         version: link:../../common/hx-language
+      '@heleonix/hx-utils':
+        specifier: workspace:*
+        version: link:../../common/hx-utils
     devDependencies:
       '@vscode/web-custom-data':
         specifier: ^0.6.3

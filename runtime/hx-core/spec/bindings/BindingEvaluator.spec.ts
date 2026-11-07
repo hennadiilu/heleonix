@@ -62,7 +62,7 @@ class LocalizedConverter extends Converter<string, string> {
   }
 }
 
-function evaluatorWith(state: StateManager = new StateManager()): BindingEvaluator {
+function createEvaluator(state: StateManager = new StateManager()): BindingEvaluator {
   const converterProvider = new ConverterProvider(
     new Map<string, ConverterConstructor>([
       ["Upper", UpperConverter],
@@ -88,7 +88,7 @@ describe("BindingEvaluator", () => {
 
       const binding: IBindingExpression = { type: "state", value: "name", converters: ["Suffix(text: '!')", "Upper"] }
 
-      expect(await evaluatorWith(state).resolve(binding, "app")).toBe("BOB!")
+      expect(await createEvaluator(state).resolve(binding, "app")).toBe("BOB!")
     })
 
     it("then resolves each converter argument as its own binding source", async () => {
@@ -98,13 +98,13 @@ describe("BindingEvaluator", () => {
 
       const binding: IBindingExpression = { type: "state", value: "name", converters: ["Suffix(text: extra)"] }
 
-      expect(await evaluatorWith(state).resolve(binding, "app")).toBe("bob?")
+      expect(await createEvaluator(state).resolve(binding, "app")).toBe("bob?")
     })
 
     it("then returns the bare source when there are no converters", async () => {
       const binding: IBindingExpression = { type: "config", value: "UI.size" }
 
-      expect(await evaluatorWith().resolve(binding, "app")).toBe("cfg:UI.size")
+      expect(await createEvaluator().resolve(binding, "app")).toBe("cfg:UI.size")
     })
   })
 
@@ -112,7 +112,7 @@ describe("BindingEvaluator", () => {
     it("then applies the parse chain in reverse to recover the source value", async () => {
       const binding: IBindingExpression = { type: "state", value: "name", converters: ["Suffix(text: '!')"] }
 
-      expect(await evaluatorWith().resolveBack("bob!", binding, "app")).toBe("bob")
+      expect(await createEvaluator().resolveBack("bob!", binding, "app")).toBe("bob")
     })
   })
 
@@ -121,13 +121,13 @@ describe("BindingEvaluator", () => {
       const state = new StateManager()
       state.setValue(joinFQPropertyName("app", "name"), "bob")
 
-      expect(await evaluatorWith(state).resolve({ type: "dictionary", value: "Greet.hello" }, "app")).toBe(
+      expect(await createEvaluator(state).resolve({ type: "dictionary", value: "Greet.hello" }, "app")).toBe(
         "Greet: hi bob",
       )
     })
 
     it("then interpolates a template's expressions against the given values", async () => {
-      expect(await evaluatorWith().resolve({ type: "dictionary", value: "Greet.hello" }, { name: "ann" })).toBe(
+      expect(await createEvaluator().resolve({ type: "dictionary", value: "Greet.hello" }, { name: "ann" })).toBe(
         "Greet: hi ann",
       )
     })
@@ -135,15 +135,15 @@ describe("BindingEvaluator", () => {
     it("then reads a dotted path from the given values", async () => {
       const values = { user: { name: "ann" } }
 
-      expect(await evaluatorWith().resolve({ type: "dictionary", value: "Greet.user" }, values)).toBe("hi ann")
+      expect(await createEvaluator().resolve({ type: "dictionary", value: "Greet.user" }, values)).toBe("hi ann")
     })
 
     it("then renders a missing value as an empty string", async () => {
-      expect(await evaluatorWith().resolve({ type: "dictionary", value: "Greet.hello" }, {})).toBe("Greet: hi ")
+      expect(await createEvaluator().resolve({ type: "dictionary", value: "Greet.hello" }, {})).toBe("Greet: hi ")
     })
 
     it("then renders unset scoped state as an empty string", async () => {
-      expect(await evaluatorWith().resolve({ type: "dictionary", value: "Greet.hello" }, "app")).toBe("Greet: hi ")
+      expect(await createEvaluator().resolve({ type: "dictionary", value: "Greet.hello" }, "app")).toBe("Greet: hi ")
     })
   })
 
@@ -151,17 +151,19 @@ describe("BindingEvaluator", () => {
     it("then reads the source and converter arguments from the given values", async () => {
       const binding: IBindingExpression = { type: "state", value: "name", converters: ["Suffix(text: extra)"] }
 
-      expect(await evaluatorWith().resolve(binding, { name: "bob", extra: "?" })).toBe("bob?")
+      expect(await createEvaluator().resolve(binding, { name: "bob", extra: "?" })).toBe("bob?")
     })
   })
 
   describe("isDimensionSensitive", () => {
     it("then reports a binding whose converter declares itself dimension-sensitive", () => {
-      expect(evaluatorWith().isDimensionSensitive({ type: "state", value: "n", converters: ["Localized"] })).toBeTrue()
+      expect(
+        createEvaluator().isDimensionSensitive({ type: "state", value: "n", converters: ["Localized"] }),
+      ).toBeTrue()
     })
 
     it("then ignores a converter that does not declare itself dimension-sensitive", () => {
-      expect(evaluatorWith().isDimensionSensitive({ type: "state", value: "n", converters: ["Upper"] })).toBeFalse()
+      expect(createEvaluator().isDimensionSensitive({ type: "state", value: "n", converters: ["Upper"] })).toBeFalse()
     })
   })
 
@@ -169,7 +171,7 @@ describe("BindingEvaluator", () => {
     it("then lists the fully-qualified state source and every state-typed converter argument", async () => {
       const binding: IBindingExpression = { type: "state", value: "name", converters: ["Suffix(text: extra)"] }
 
-      expect(await evaluatorWith().collectParameters(binding, "app")).toEqual([
+      expect(await createEvaluator().collectParameters(binding, "app")).toEqual([
         joinFQPropertyName("app", "name"),
         joinFQPropertyName("app", "extra"),
       ])
@@ -178,13 +180,13 @@ describe("BindingEvaluator", () => {
     it("then descends into a dictionary template to collect its state parameters", async () => {
       const binding: IBindingExpression = { type: "dictionary", value: "Greet.hello" }
 
-      expect(await evaluatorWith().collectParameters(binding, "app")).toEqual([joinFQPropertyName("app", "name")])
+      expect(await createEvaluator().collectParameters(binding, "app")).toEqual([joinFQPropertyName("app", "name")])
     })
 
     it("then returns none for a dictionary whose template has no state parameters", async () => {
       const binding: IBindingExpression = { type: "dictionary", value: "D.k", converters: ["Suffix(text: '!')"] }
 
-      expect(await evaluatorWith().collectParameters(binding, "app")).toEqual([])
+      expect(await createEvaluator().collectParameters(binding, "app")).toEqual([])
     })
   })
 })

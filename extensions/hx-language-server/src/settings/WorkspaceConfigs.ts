@@ -33,7 +33,7 @@ export class WorkspaceConfigs {
   ) {}
 
   /** The configuration governing a directory, read once; a broken one counts as none and is reported. */
-  public configOf(dir: string): IHxConfig | undefined {
+  public loadConfig(dir: string): IHxConfig | undefined {
     const key = path.resolve(dir)
     let lookup = this.lookups.get(key)
 
@@ -47,7 +47,7 @@ export class WorkspaceConfigs {
 
   /** Whether the build governing a file compiles it: one of its sources, within its dimensions. */
   public compiles(filePath: string): boolean {
-    const config = this.configOf(path.dirname(filePath))
+    const config = this.loadConfig(path.dirname(filePath))
 
     if (!config) {
       return true
@@ -68,8 +68,8 @@ export class WorkspaceConfigs {
   }
 
   /** A file's definition name and dimension, read the way its build reads them. */
-  public assetOf(filePath: string): { name: string; dimension: IDimension } {
-    const dimensions = this.configOf(path.dirname(filePath))?.dimensions
+  public getAsset(filePath: string): { name: string; dimension: IDimension } {
+    const dimensions = this.loadConfig(path.dirname(filePath))?.dimensions
 
     if (dimensions) {
       try {
@@ -87,20 +87,20 @@ export class WorkspaceConfigs {
   }
 
   /** The level of a diagnostic in a file: its configuration's, else the editor setting's, else its own. */
-  public levelOf(code: string, own: DiagnosticLevel, filePath?: string): DiagnosticLevel {
+  public resolveLevel(code: string, own: DiagnosticLevel, filePath?: string): DiagnosticLevel {
     const configured =
-      filePath === undefined ? undefined : this.configOf(path.dirname(filePath))?.diagnostics?.severity?.[code]
+      filePath === undefined ? undefined : this.loadConfig(path.dirname(filePath))?.diagnostics?.severity?.[code]
 
     return configured ?? this.fallback.severity[code] ?? own
   }
 
   /** The TypeScript settings of a workspace folder: its configuration's, else the editor settings. */
-  public typescriptOf(root: string): {
+  public getTypescriptOptions(root: string): {
     projects: IHxConfigPatterns
     exclude: IHxConfigPatterns
     linkedPackages: boolean
   } {
-    const typescript = this.configOf(root)?.typescript
+    const typescript = this.loadConfig(root)?.typescript
 
     return {
       projects: typescript?.projects ?? { base: root, patterns: [...this.fallback.typescript.projects] },
@@ -110,7 +110,7 @@ export class WorkspaceConfigs {
   }
 
   /** Why configurations failed to load - one error per file at fault. */
-  public errors(): IHxConfigError[] {
+  public collectErrors(): IHxConfigError[] {
     const byFile = new Map<string, IHxConfigError>()
 
     for (const lookup of this.lookups.values()) {
@@ -126,7 +126,7 @@ export class WorkspaceConfigs {
    * Every file the configurations read, and every place one was looked for in vain - a change at any of them may
    * change what the workspace compiles.
    */
-  public inputs(): { files: string[]; missing: string[] } {
+  public collectInputs(): { files: string[]; missing: string[] } {
     const files = new Set<string>()
     const missing = new Set<string>()
 
@@ -141,11 +141,11 @@ export class WorkspaceConfigs {
   /** Whether a file is one a configuration read, or was looked for at. */
   public isInput(filePath: string): boolean {
     const resolved = path.resolve(filePath)
-    const same = (file: string): boolean =>
+    const isSamePath = (file: string): boolean =>
       process.platform === "win32" ? file.toLowerCase() === resolved.toLowerCase() : file === resolved
 
     for (const lookup of this.lookups.values()) {
-      if (lookup.files.some(same) || lookup.missing.some(same)) {
+      if (lookup.files.some(isSamePath) || lookup.missing.some(isSamePath)) {
         return true
       }
     }

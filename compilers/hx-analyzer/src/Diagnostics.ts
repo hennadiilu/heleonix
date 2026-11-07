@@ -19,12 +19,27 @@ export const Diagnostics = {
   unknownThemeToken: {
     code: "HX_ANALYZER_0004",
     severity: "error" as DiagnosticSeverity,
-    message: "Unresolved theme reference '{0}': no theme defines this token.",
+    message: "Unresolved theme reference '{0}': no theme it can resolve against defines this token.",
   },
   themeAliasCycle: {
     code: "HX_ANALYZER_0005",
     severity: "error" as DiagnosticSeverity,
     message: "Theme token '{0}' is part of an alias cycle: '{$...}' references must resolve without cycles.",
+  },
+  unknownThemeBase: {
+    code: "HX_ANALYZER_0019",
+    severity: "error" as DiagnosticSeverity,
+    message: "Unknown base theme '{0}' of the '{1}' theme: no theme of that name is provided.",
+  },
+  themeBaseCycle: {
+    code: "HX_ANALYZER_0020",
+    severity: "error" as DiagnosticSeverity,
+    message: "Base theme '{0}' leads back to this theme: {1}.",
+  },
+  duplicateThemeFile: {
+    code: "HX_ANALYZER_0021",
+    severity: "error" as DiagnosticSeverity,
+    message: "The '{0}' theme has more than one file for the same dimension ({1}): a theme has one file per dimension.",
   },
   unknownScopeSegment: {
     code: "HX_ANALYZER_0006",

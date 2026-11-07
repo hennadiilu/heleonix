@@ -1,6 +1,6 @@
 import { COMPONENT_NAME_SEGMENT_SEPARATOR, IDocs, REFERENCE_TYPES, ReferenceType } from "@heleonix/hx-language"
 import { splitComponentPrefix } from "../references/splitComponentPrefix"
-import { compositeKey, splitCompositeKey } from "./compositeKey"
+import { joinCompositeKey, splitCompositeKey } from "./joinCompositeKey"
 import { IIndexContribution } from "./IIndexContribution"
 import { mergeDocs } from "./mergeDocs"
 
@@ -87,16 +87,16 @@ export class DefinitionIndex {
     this.entryDocsByKind = entryDocsByKind
 
     this.componentSet = components
-    this.componentsSorted = sortedKeysOf(components)
-    this.tagPropsSorted = sortedValuesOf(tagProps)
-    this.usedTagsByComponent = sortedValuesOf(usedTags)
-    this.componentStateSorted = sortedValuesOf(componentState)
-    this.namedControlsSorted = sortedValuesOf(namedControls)
-    this.controlNamesByComponent = controlNamesOf(namedControls)
+    this.componentsSorted = sortSet(components)
+    this.tagPropsSorted = sortSetValues(tagProps)
+    this.usedTagsByComponent = sortSetValues(usedTags)
+    this.componentStateSorted = sortSetValues(componentState)
+    this.namedControlsSorted = sortSetValues(namedControls)
+    this.controlNamesByComponent = groupControlNames(namedControls)
     this.tables = new Map(REFERENCE_TYPES.map((kind) => [kind, toTable(byKind.get(kind)!)]))
-    this.referrersByKind = new Map(REFERENCE_TYPES.map((kind) => [kind, sortedValuesOf(referrersByKind.get(kind)!)]))
+    this.referrersByKind = new Map(REFERENCE_TYPES.map((kind) => [kind, sortSetValues(referrersByKind.get(kind)!)]))
     this.referencedEntriesByKind = new Map(
-      REFERENCE_TYPES.map((kind) => [kind, referencedEntriesOf(referrersByKind.get(kind)!)]),
+      REFERENCE_TYPES.map((kind) => [kind, groupReferencedEntries(referrersByKind.get(kind)!)]),
     )
     // Built last: both pools resolve named-control navigation against the merged
     // namedControls table above, so they need the index's own lookups in place.
@@ -104,7 +104,7 @@ export class DefinitionIndex {
     this.consumedPropertiesSorted = this.buildConsumedProperties(componentState, entryParameters)
   }
 
-  public componentTags(): readonly string[] {
+  public getComponentTags(): readonly string[] {
     return this.componentsSorted
   }
 
@@ -112,43 +112,43 @@ export class DefinitionIndex {
     return this.componentSet.has(name)
   }
 
-  public tagProperties(tag: string): readonly string[] {
+  public getTagProperties(tag: string): readonly string[] {
     return this.tagPropsSorted.get(tag) ?? []
   }
 
-  public names(kind: ReferenceType): readonly string[] {
-    return this.table(kind).namesSorted
+  public getNames(kind: ReferenceType): readonly string[] {
+    return this.getTable(kind).namesSorted
   }
 
-  public entries(kind: ReferenceType, name: string): readonly string[] {
-    return this.table(kind).entriesSorted.get(name) ?? []
+  public getEntries(kind: ReferenceType, name: string): readonly string[] {
+    return this.getTable(kind).entriesSorted.get(name) ?? []
   }
 
   public hasName(kind: ReferenceType, name: string): boolean {
-    return this.table(kind).byName.has(name)
+    return this.getTable(kind).byName.has(name)
   }
 
   public hasEntry(kind: ReferenceType, name: string, entry: string): boolean {
-    return Boolean(this.table(kind).byName.get(name)?.has(entry))
+    return Boolean(this.getTable(kind).byName.get(name)?.has(entry))
   }
 
-  public entryReferrers(kind: ReferenceType, name: string, entry: string): readonly string[] {
-    return this.referrersByKind.get(kind)!.get(compositeKey(name, entry)) ?? []
+  public getEntryReferrers(kind: ReferenceType, name: string, entry: string): readonly string[] {
+    return this.referrersByKind.get(kind)!.get(joinCompositeKey(name, entry)) ?? []
   }
 
   public isEntryUsed(kind: ReferenceType, name: string, entry: string): boolean {
-    return (this.referrersByKind.get(kind)!.get(compositeKey(name, entry))?.length ?? 0) > 0
+    return (this.referrersByKind.get(kind)!.get(joinCompositeKey(name, entry))?.length ?? 0) > 0
   }
 
-  public componentDocs(name: string): IDocs | undefined {
+  public getComponentDocs(name: string): IDocs | undefined {
     return this.componentDocsByName.get(name)
   }
 
-  public entryDocs(kind: ReferenceType, name: string, entry: string): IDocs | undefined {
-    return this.entryDocsByKind.get(kind)!.get(compositeKey(name, entry))
+  public getEntryDocs(kind: ReferenceType, name: string, entry: string): IDocs | undefined {
+    return this.entryDocsByKind.get(kind)!.get(joinCompositeKey(name, entry))
   }
 
-  public componentProperties(component: string): readonly string[] {
+  public getComponentProperties(component: string): readonly string[] {
     const props = this.tagPropsSorted.get(component) ?? []
     const state = this.componentStateSorted.get(component) ?? []
 
@@ -163,15 +163,15 @@ export class DefinitionIndex {
     return [...new Set([...props, ...state])].sort()
   }
 
-  public controlTags(component: string, controlName: string): readonly string[] {
-    return this.namedControlsSorted.get(compositeKey(component, controlName)) ?? []
+  public getControlTags(component: string, controlName: string): readonly string[] {
+    return this.namedControlsSorted.get(joinCompositeKey(component, controlName)) ?? []
   }
 
-  public controlNames(component: string): readonly string[] {
+  public getControlNames(component: string): readonly string[] {
     return this.controlNamesByComponent.get(component) ?? []
   }
 
-  public usedTags(component: string): readonly string[] {
+  public getUsedTags(component: string): readonly string[] {
     return this.usedTagsByComponent.get(component) ?? []
   }
 
@@ -183,12 +183,12 @@ export class DefinitionIndex {
       const controls = new Set<string>()
 
       for (const component of current) {
-        for (const tag of this.controlTags(component, segment)) {
+        for (const tag of this.getControlTags(component, segment)) {
           controls.add(tag)
         }
       }
 
-      const hasTag = [...current].some((component) => this.usedTags(component).includes(segment))
+      const hasTag = [...current].some((component) => this.getUsedTags(component).includes(segment))
       const isLast = i === segments.length - 1
 
       if (controls.size > 0 && hasTag) {
@@ -213,15 +213,15 @@ export class DefinitionIndex {
     return { status: "unknown", segment: "" }
   }
 
-  public referencedEntries(kind: ReferenceType, name: string): readonly string[] {
+  public getReferencedEntries(kind: ReferenceType, name: string): readonly string[] {
     return this.referencedEntriesByKind.get(kind)!.get(name) ?? []
   }
 
-  public incomingProperties(component: string): readonly string[] {
+  public getIncomingProperties(component: string): readonly string[] {
     return this.incomingPropertiesSorted.get(component) ?? []
   }
 
-  public consumedProperties(component: string): readonly string[] {
+  public getConsumedProperties(component: string): readonly string[] {
     return this.consumedPropertiesSorted.get(component) ?? []
   }
 
@@ -232,7 +232,7 @@ export class DefinitionIndex {
       const next = new Set<string>()
 
       for (const component of current) {
-        for (const tag of this.controlTags(component, segment)) {
+        for (const tag of this.getControlTags(component, segment)) {
           next.add(tag)
         }
       }
@@ -268,7 +268,7 @@ export class DefinitionIndex {
       }
     }
 
-    return sortedValuesOf(byComponent)
+    return sortSetValues(byComponent)
   }
 
   private buildConsumedProperties(
@@ -301,15 +301,15 @@ export class DefinitionIndex {
       }
     }
 
-    return sortedValuesOf(byComponent)
+    return sortSetValues(byComponent)
   }
 
-  private table(kind: ReferenceType): ReferenceTable {
+  private getTable(kind: ReferenceType): ReferenceTable {
     return this.tables.get(kind)!
   }
 }
 
-function referencedEntriesOf(referrers: ReadonlyMap<string, Set<string>>): Map<string, string[]> {
+function groupReferencedEntries(referrers: ReadonlyMap<string, Set<string>>): Map<string, string[]> {
   const byName = new Map<string, Set<string>>()
 
   for (const key of referrers.keys()) {
@@ -324,10 +324,10 @@ function referencedEntriesOf(referrers: ReadonlyMap<string, Set<string>>): Map<s
     entries.add(entry)
   }
 
-  return sortedValuesOf(byName)
+  return sortSetValues(byName)
 }
 
-function controlNamesOf(namedControls: ReadonlyMap<string, Set<string>>): Map<string, string[]> {
+function groupControlNames(namedControls: ReadonlyMap<string, Set<string>>): Map<string, string[]> {
   const byComponent = new Map<string, Set<string>>()
 
   for (const key of namedControls.keys()) {
@@ -342,11 +342,11 @@ function controlNamesOf(namedControls: ReadonlyMap<string, Set<string>>): Map<st
     names.add(controlName)
   }
 
-  return sortedValuesOf(byComponent)
+  return sortSetValues(byComponent)
 }
 
 function toTable(byName: Map<string, Set<string>>): ReferenceTable {
-  return { byName, namesSorted: [...byName.keys()].sort(), entriesSorted: sortedValuesOf(byName) }
+  return { byName, namesSorted: [...byName.keys()].sort(), entriesSorted: sortSetValues(byName) }
 }
 
 function mergeDocsRecord(source: Record<string, IDocs>, target: Map<string, IDocs>): void {
@@ -371,11 +371,11 @@ function mergeRecord(source: Record<string, string[]>, target: Map<string, Set<s
   }
 }
 
-function sortedKeysOf(set: ReadonlySet<string>): string[] {
+function sortSet(set: ReadonlySet<string>): string[] {
   return [...set].sort()
 }
 
-function sortedValuesOf(source: ReadonlyMap<string, Set<string>>): Map<string, string[]> {
+function sortSetValues(source: ReadonlyMap<string, Set<string>>): Map<string, string[]> {
   const result = new Map<string, string[]>()
 
   for (const [key, set] of source) {

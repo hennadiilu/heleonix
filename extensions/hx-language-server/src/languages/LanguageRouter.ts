@@ -10,11 +10,11 @@ export class LanguageRouter {
     }
   }
 
-  public forUri(uri: string): ILanguageService | undefined {
-    return this.byExtension.get(extensionOf(uri))
+  public findService(uri: string): ILanguageService | undefined {
+    return this.byExtension.get(getExtension(uri))
   }
 
-  public completionTriggerCharacters(): string[] {
+  public collectCompletionTriggerCharacters(): string[] {
     const characters = new Set<string>()
 
     for (const service of this.byExtension.values()) {
@@ -26,7 +26,7 @@ export class LanguageRouter {
     return [...characters]
   }
 
-  public semanticTokensLegend(): SemanticTokensLegend | undefined {
+  public findSemanticTokensLegend(): SemanticTokensLegend | undefined {
     for (const service of this.byExtension.values()) {
       if (service.semanticTokensLegend) {
         return service.semanticTokensLegend
@@ -42,7 +42,7 @@ export class LanguageRouter {
   }
 }
 
-function extensionOf(uri: string): string {
+function getExtension(uri: string): string {
   const dot = uri.lastIndexOf(".")
   return dot === -1 ? "" : uri.slice(dot).toLowerCase()
 }

@@ -1,4 +1,5 @@
 import { buildMeta } from "@heleonix/hx-plugin-core"
+import type { IThemeMetaEntry } from "@heleonix/hx-language"
 
 describe("buildMeta", () => {
   describe("given docs and component headers", () => {
@@ -45,20 +46,29 @@ describe("buildMeta", () => {
   describe("given empty inputs", () => {
     describe("when the meta manifest is built", () => {
       it("then returns only the schema version without empty sections", () => {
-        const result = buildMeta({ docs: [], components: [], themeTokens: {}, qualifiers: [] })
+        const result = buildMeta({ docs: [], components: [], themes: [], qualifiers: [] })
 
         expect(result).toEqual({ schemaVersion: 1 })
       })
     })
   })
 
-  describe("given theme tokens and style qualifiers", () => {
-    const input = {
-      themeTokens: {
-        "Spacing.xs": "4px",
-        "Palette.Blue.t60": "#0f62fe",
-        "Colors.Bg.canvas": "light-dark({$Palette.Neutral.t0}, {$Palette.Blue.t60})",
+  describe("given themes and style qualifiers", () => {
+    const themes: IThemeMetaEntry[] = [
+      { name: "Slate", dimension: {}, base: "Foundation", tokens: { "Palette.Blue.t60": "#525252" } },
+      { name: "Foundation", dimension: { customer: "b" }, tokens: { "Spacing.xs": "2px" } },
+      {
+        name: "Foundation",
+        dimension: {},
+        tokens: {
+          "Spacing.xs": "4px",
+          "Palette.Blue.t60": "#0f62fe",
+          "Colors.Bg.canvas": "light-dark({$Palette.Neutral.t0}, {$Palette.Blue.t60})",
+        },
       },
+    ]
+    const input = {
+      themes,
       qualifiers: [
         { name: "If", args: [{ name: "value", optional: false, kind: "boolean" as const, isFunction: false }] },
         {
@@ -77,11 +87,15 @@ describe("buildMeta", () => {
     }
 
     describe("when the meta manifest is built", () => {
-      it("then ships theme tokens key-sorted and qualifiers name-sorted", () => {
+      it("then ships themes by name and dimension, tokens key-sorted, and qualifiers name-sorted", () => {
         const result = buildMeta(input, { package: "@acme/ui" })
 
-        expect(Object.keys(result.themeTokens!)).toEqual(["Colors.Bg.canvas", "Palette.Blue.t60", "Spacing.xs"])
-        expect(result.themeTokens!["Palette.Blue.t60"]).toBe("#0f62fe")
+        expect(result.themes!.map((theme) => [theme.name, theme.dimension, theme.base])).toEqual([
+          ["Foundation", {}, undefined],
+          ["Foundation", { customer: "b" }, undefined],
+          ["Slate", {}, "Foundation"],
+        ])
+        expect(Object.keys(result.themes![0].tokens)).toEqual(["Colors.Bg.canvas", "Palette.Blue.t60", "Spacing.xs"])
         expect(result.qualifiers!.map((q) => q.name)).toEqual(["If", "OnRaising"])
         expect(result.qualifiers![1].args[0].refKind).toBe("event")
       })
@@ -91,7 +105,7 @@ describe("buildMeta", () => {
           schemaVersion: number
         }
 
-        expect(shipped.themeTokens["Colors.Bg.canvas"]).toBe("light-dark({$Palette.Neutral.t0}, {$Palette.Blue.t60})")
+        expect(shipped.themes).toEqual(jasmine.arrayWithExactContents(input.themes))
         expect(shipped.qualifiers).toEqual(input.qualifiers)
       })
     })

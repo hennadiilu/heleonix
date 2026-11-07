@@ -30,7 +30,7 @@ describe("style references in the workspace index", () => {
     fs.rmSync(root, { recursive: true, force: true })
   })
 
-  async function registry(): Promise<DefinitionRegistry> {
+  async function createRegistry(): Promise<DefinitionRegistry> {
     const result = new DefinitionRegistry()
 
     result.register(new WorkspaceDefinitionSource([root], new Set()))
@@ -40,42 +40,42 @@ describe("style references in the workspace index", () => {
   }
 
   it("then counts an entry used only from a style as used, with the style's component as its referrer", async () => {
-    const index = (await registry()).getIndex()
+    const index = (await createRegistry()).getIndex()
 
     expect(index.isEntryUsed("dictionary", "Labels", "title")).toBeTrue()
     expect(index.isEntryUsed("config", "Layout", "gap")).toBeTrue()
-    expect(index.entryReferrers("dictionary", "Labels", "title")).toEqual(["Card"])
+    expect(index.getEntryReferrers("dictionary", "Labels", "title")).toEqual(["Card"])
   })
 
   it("then still reports an entry referenced only from a style comment as unused", async () => {
-    const index = (await registry()).getIndex()
+    const index = (await createRegistry()).getIndex()
     const doc = TextDocument.create(pathToFileURL(labelsPath).href, "hxd", 1, LABELS)
     const context = { index, unknownReferenceSeverity: undefined, unusedEntrySeverity: DiagnosticSeverity.Information }
 
     const messages = new DictionaryLanguageService()
-      .diagnostics(doc, context as unknown as ILanguageContext)
+      .diagnose(doc, context as unknown as ILanguageContext)
       .map((d) => d.message)
 
     expect(messages).toEqual([jasmine.stringContaining("'unused'")])
   })
 
   it("then goes from a style reference to the entry's definition", async () => {
-    const occurrences = (await registry()).getOccurrences()
-    const [location] = occurrences.definitionsAt(stylePath, CARD_STYLE.indexOf("@Labels.title") + 3)
+    const occurrences = (await createRegistry()).getOccurrences()
+    const [location] = occurrences.findDefinitionsAt(stylePath, CARD_STYLE.indexOf("@Labels.title") + 3)
 
     expect(location.uri).toBe(pathToFileURL(labelsPath).href)
     expect(location.range.start).toEqual({ line: 0, character: LABELS.indexOf('"title"') })
   })
 
   it("then finds style references from the entry's definition", async () => {
-    const occurrences = (await registry()).getOccurrences()
-    const references = occurrences.referencesAt(layoutPath, LAYOUT.indexOf("gap"), false)
+    const occurrences = (await createRegistry()).getOccurrences()
+    const references = occurrences.findReferencesAt(layoutPath, LAYOUT.indexOf("gap"), false)
 
     expect(references.map((r) => r.uri)).toEqual([pathToFileURL(stylePath).href])
   })
 
   it("then re-indexes a style edited in memory", async () => {
-    const result = await registry()
+    const result = await createRegistry()
 
     await result.updateFile(stylePath, "color: {@Labels.unused};")
 
@@ -105,7 +105,7 @@ describe("style references in analyzer diagnostics", () => {
     host.seed([root], new Set())
 
     const document = TextDocument.create(pathToFileURL(stylePath).href, "heleonix-hx-style", 1, source)
-    const subjects = (await host.diagnosticsFor(stylePath, document)).map((d) =>
+    const subjects = (await host.diagnose(stylePath, document)).map((d) =>
       source.slice(document.offsetAt(d.range.start), document.offsetAt(d.range.end)),
     )
 

@@ -1,10 +1,12 @@
 import { META_SCHEMA_VERSION } from "@heleonix/hx-language"
 import type {
   IComponentMetaEntry,
+  IDimension,
   IDocsEntry,
   IMetaDocument,
   IQualifierDefinition,
   IConverterActionMetaEntry,
+  IThemeMetaEntry,
 } from "@heleonix/hx-language"
 
 export function buildMeta(
@@ -13,7 +15,7 @@ export function buildMeta(
     components?: readonly IComponentMetaEntry[]
     converters?: readonly IConverterActionMetaEntry[]
     actions?: readonly IConverterActionMetaEntry[]
-    themeTokens?: Readonly<Record<string, string>>
+    themes?: readonly IThemeMetaEntry[]
     qualifiers?: readonly IQualifierDefinition[]
   },
   info?: { package?: string; version?: string },
@@ -44,8 +46,10 @@ export function buildMeta(
     result.actions = [...input.actions].sort((a, b) => a.name.localeCompare(b.name))
   }
 
-  if (input.themeTokens && Object.keys(input.themeTokens).length > 0) {
-    result.themeTokens = sortRecord(input.themeTokens)
+  if (input.themes && input.themes.length > 0) {
+    result.themes = [...input.themes]
+      .sort((a, b) => a.name.localeCompare(b.name) || compareDimensions(a.dimension, b.dimension))
+      .map((theme) => ({ ...theme, tokens: sortRecord(theme.tokens) }))
   }
 
   if (input.qualifiers && input.qualifiers.length > 0) {
@@ -53,6 +57,14 @@ export function buildMeta(
   }
 
   return result
+}
+
+// Less specific first, so a theme reads in the order its files merge.
+function compareDimensions(left: IDimension, right: IDimension): number {
+  const a = JSON.stringify(left)
+  const b = JSON.stringify(right)
+
+  return Object.keys(left).length - Object.keys(right).length || (a < b ? -1 : a > b ? 1 : 0)
 }
 
 function sortRecord(record: Readonly<Record<string, string>>): Record<string, string> {

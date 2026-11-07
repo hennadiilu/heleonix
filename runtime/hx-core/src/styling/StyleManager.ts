@@ -1,12 +1,18 @@
 import {
   EXPRESSION_PATTERN,
   extractParameters,
+  mapStyleValueSources,
   parseBindingExpression,
   parseRuleKey,
-  parseStyleValue,
-  resolveThemeNode,
+  resolveThemeTokenNode,
 } from "@heleonix/hx-language"
-import type { FQPropertyName, IBindingExpression, IStyleDefinition, IThemeGroup } from "@heleonix/hx-language"
+import type {
+  FQPropertyName,
+  IBindingExpression,
+  IStyleDeclarations,
+  IStyleDefinition,
+  IThemeTokenGroup,
+} from "@heleonix/hx-language"
 import { Component } from "../components/Component"
 import type { BindingEvaluator } from "../bindings/BindingEvaluator"
 import type { IState } from "../state/IState"
@@ -18,9 +24,11 @@ import type { IStyleVariable } from "../platform/IStyleVariable"
 import type { QualifierProvider } from "./qualifiers/QualifierProvider"
 import { StyleDefinitionLoader } from "./StyleDefinitionLoader"
 import type { StyleCondition } from "./StyleCondition"
-import { hashStyleKey } from "./hashStyleKey"
-import { styleVariableName } from "./styleVariableName"
+import { mapCounterStyleNames } from "./mapCounterStyleNames"
+import { createStyleId } from "./createStyleId"
+import { createCounterStyleIds } from "../theming/createCounterStyleIds"
 import type { ThemeManager } from "../theming/ThemeManager"
+import { createThemeVariableId } from "../theming/createThemeVariableId"
 import type { IClearable } from "../common/IClearable"
 import type { IDisposable } from "../common/IDisposable"
 import type { MaybePromise } from "../common/MaybePromise"
@@ -33,14 +41,15 @@ const SCOPE_PATH_SEPARATOR = "."
 
 const ANIMATION_PROPERTIES = new Set(["animation", "animation-name"])
 
+const ANIMATION_TOKEN = /[^\s,]+/g
+
+const COUNTER_STYLE_PROPERTIES = new Set(["list-style", "list-style-type"])
+
+const COUNTER_FUNCTION = /counters?\(/
+
 interface AppliedRule {
   id: string | undefined
   effects: readonly IStyleEffect[]
-}
-
-interface VariableSource {
-  source: string
-  text: boolean
 }
 
 interface Applied {
@@ -53,14 +62,21 @@ interface Applied {
   disposers: (() => void)[]
 }
 
+interface VariableBinding {
+  variable: IStyleVariable
+  binding: IBindingExpression
+}
+
 export class StyleManager implements IClearable {
   private readonly refs = new Map<string, number>()
 
   private readonly applied = new Map<Component, Applied>()
 
-  // Every component handed to `apply` and not yet removed, styled or not: a
-  // dimension switch can give a component a style it lacked, or take one away.
+  // Every component handed to `apply` and not yet removed, styled or not, so a
+  // style that loads after its component was removed is dropped.
   private readonly components = new Set<Component>()
+
+  private readonly loads = new WeakMap<Component, Promise<IStyleDefinition | undefined>>()
 
   public constructor(
     // A thunk, not the driver itself: a runtime rebuilds its style driver on
@@ -93,20 +109,20 @@ export class StyleManager implements IClearable {
 
     this.applied.set(component, record)
 
-    const ownEffect = this.driver().effectFor(component)
+    const ownEffect = this.driver().createEffect(component)
     const effects = new Map<Component, IStyleEffect>([[component, ownEffect]])
-    const effectFor = (target: Component): IStyleEffect => {
+    const getEffect = (target: Component): IStyleEffect => {
       let effect = effects.get(target)
 
       if (!effect) {
-        effect = this.driver().effectFor(target)
+        effect = this.driver().createEffect(target)
         effects.set(target, effect)
       }
 
       return effect
     }
 
-    const bindings = this.bindingScopeOf(component)
+    const bindings = this.createBindingScope(component)
     const pending: Promise<void>[] = []
     const settle = (work: MaybePromise<void>): void => {
       if (isThenable(work)) {
@@ -114,13 +130,19 @@ export class StyleManager implements IClearable {
       }
     }
 
-    const keyframes = this.keyframeIdsOf(definition)
+    const keyframes = this.createKeyframeIds(definition)
+    const timelineVariables = new Map<string, VariableBinding>()
     const driver = this.driver()
 
-    if (driver.insertKeyframes) {
-      for (const [name, frames] of Object.entries(definition.keyframes ?? {})) {
-        const id = keyframes.get(name)!
+    for (const [name, written] of Object.entries(definition.keyframes ?? {})) {
+      const id = keyframes.get(name)!
+      const frames: Record<string, IStyleDeclarations> = {}
 
+      for (const [stop, declarations] of Object.entries(written)) {
+        frames[stop] = this.scopeVariables(declarations, timelineVariables)
+      }
+
+      if (driver.insertKeyframes) {
         this.acquire(id, () => driver.insertKeyframes!(id, frames))
         record.keyframes.push(id)
       }
@@ -139,9 +161,9 @@ export class StyleManager implements IClearable {
       }
 
       const conditions = qualified.flatMap((usage) => this.qualifiers.get(usage.name)?.build?.(usage) ?? [])
-      const declarations = this.scopeAnimations(written, keyframes)
-      const variables = this.declarationVariables(declarations)
-      const targetEffects = targets.map(effectFor)
+      const variables = new Map<string, VariableBinding>()
+      const declarations = this.scopeVariables(this.scopeAnimations(written, keyframes), variables)
+      const targetEffects = targets.map(getEffect)
 
       settle(this.applyRule(component, record, bindings, { declarations, conditions }, targetEffects))
 
@@ -154,13 +176,13 @@ export class StyleManager implements IClearable {
           }
         }
 
-        for (const variable of variables) {
+        for (const variable of variables.values()) {
           settle(this.bindVariable(component, effect, variable, record, bindings))
         }
       }
     }
 
-    for (const variable of this.keyframeVariables(definition)) {
+    for (const variable of timelineVariables.values()) {
       settle(this.bindVariable(component, ownEffect, variable, record, bindings))
     }
 
@@ -182,16 +204,16 @@ export class StyleManager implements IClearable {
     this.removeApplied(component)
   }
 
-  public async reapply(): Promise<void> {
-    for (const component of [...this.components]) {
-      await this.applyOwn(component)
-    }
-  }
-
+  // Only a component's latest load applies, so a definition that loads slowly
+  // for a dimension already switched away from cannot overwrite a newer one.
   private async applyOwn(component: Component): Promise<void> {
-    const definition = await this.resolveDefinition(component.definition.tag)
+    const loading = this.resolveDefinition(component.definition.tag)
 
-    if (!this.components.has(component)) {
+    this.loads.set(component, loading)
+
+    const definition = await loading
+
+    if (!this.components.has(component) || this.loads.get(component) !== loading) {
       return
     }
 
@@ -205,13 +227,22 @@ export class StyleManager implements IClearable {
   private async resolveDefinition(tag: string): Promise<IStyleDefinition | undefined> {
     const definition = await this.loader.loadDefinition(tag)
 
-    if (!definition?.applies) {
+    if (
+      !definition ||
+      (!definition.applies && !this.playsAnimations(definition) && !this.namesCounterStyles(definition))
+    ) {
       return definition
     }
 
-    const theme = await this.themes.getTheme()
+    const theme = await this.themes.loadTheme()
 
-    return theme ? this.expandApplies(definition, theme.groups) : definition
+    if (!theme) {
+      return definition
+    }
+
+    const expanded = this.adoptTimelines(this.expandApplies(definition, theme.tokens), theme.keyframes ?? {})
+
+    return this.scopeCounterStyles(expanded, createCounterStyleIds(theme.counterStyles))
   }
 
   private removeApplied(component: Component): void {
@@ -283,7 +314,7 @@ export class StyleManager implements IClearable {
   // Binding sources resolve relative to the component, through the same
   // evaluator component bindings use; theme tokens are a styling-only source,
   // read from the current theme.
-  private bindingScopeOf(component: Component): IBindingScope {
+  private createBindingScope(component: Component): IBindingScope {
     return {
       resolve: (binding) =>
         binding.type === "theme"
@@ -323,7 +354,7 @@ export class StyleManager implements IClearable {
         // The id is derived from the whole compose input, so only identical
         // rules share one inserted rule, and a resolved environment is part of
         // it; the signature is not, since it reaches the rule through both.
-        const id = `hx-${hashStyleKey(`${JSON.stringify(conditions)} ${JSON.stringify(rule.declarations)}`)}`
+        const id = createStyleId(`${JSON.stringify(conditions)} ${JSON.stringify(rule.declarations)}`)
 
         if (id === entry.id) {
           return
@@ -347,7 +378,7 @@ export class StyleManager implements IClearable {
       })
     }
 
-    const subscribing = this.environmentSources(rule.conditions)
+    const subscribing = this.collectEnvironmentSources(rule.conditions)
       .filter((source) => source.type !== "theme")
       .map((source) =>
         thenMaybe(
@@ -362,7 +393,7 @@ export class StyleManager implements IClearable {
       : recompose()
   }
 
-  private environmentSources(conditions: readonly StyleCondition[]): IBindingExpression[] {
+  private collectEnvironmentSources(conditions: readonly StyleCondition[]): IBindingExpression[] {
     return conditions.flatMap((condition) =>
       "environment" in condition ? extractParameters(condition.environment).map(parseBindingExpression) : [],
     )
@@ -372,7 +403,7 @@ export class StyleManager implements IClearable {
     conditions: readonly StyleCondition[],
     bindings: IBindingScope,
   ): MaybePromise<readonly StyleCondition[]> {
-    if (this.environmentSources(conditions).length === 0) {
+    if (this.collectEnvironmentSources(conditions).length === 0) {
       return conditions
     }
 
@@ -400,7 +431,7 @@ export class StyleManager implements IClearable {
       parts.push(text.slice(last, match.index))
       parts.push(
         binding.type === "theme"
-          ? thenMaybe(this.themes.getTheme(), (theme) => (theme ? this.resolveThemeText(whole, theme.groups) : whole))
+          ? thenMaybe(this.themes.loadTheme(), (theme) => (theme ? this.resolveThemeText(whole, theme.tokens) : whole))
           : thenMaybe(bindings.resolve(binding), (value) =>
               value === undefined || value === null ? whole : this.formatValue(value),
             ),
@@ -421,7 +452,7 @@ export class StyleManager implements IClearable {
 
   // Aliases resolve through to their terminal value; an unknown token, or one
   // on an alias cycle, is left as written.
-  private resolveThemeText(text: string, groups: IThemeGroup, seen: ReadonlySet<string> = new Set()): string {
+  private resolveThemeText(text: string, tokens: IThemeTokenGroup, seen: ReadonlySet<string> = new Set()): string {
     return text.replace(new RegExp(EXPRESSION_PATTERN, "g"), (whole: string, inner: string) => {
       const binding = parseBindingExpression(inner)
 
@@ -429,15 +460,15 @@ export class StyleManager implements IClearable {
         return whole
       }
 
-      const node = resolveThemeNode(groups, binding.value)
+      const node = resolveThemeTokenNode(tokens, binding.value)
 
-      return typeof node === "string" ? this.resolveThemeText(node, groups, new Set([...seen, binding.value])) : whole
+      return typeof node === "string" ? this.resolveThemeText(node, tokens, new Set([...seen, binding.value])) : whole
     })
   }
 
   private async resolveThemeToken(path: string): Promise<string | undefined> {
-    const theme = await this.themes.getTheme()
-    const node = theme ? resolveThemeNode(theme.groups, path) : undefined
+    const theme = await this.themes.loadTheme()
+    const node = theme ? resolveThemeTokenNode(theme.tokens, path) : undefined
 
     return typeof node === "string" ? node : undefined
   }
@@ -458,12 +489,10 @@ export class StyleManager implements IClearable {
   private bindVariable(
     component: Component,
     effect: IStyleEffect,
-    { source, text }: VariableSource,
+    { variable, binding }: VariableBinding,
     record: Applied,
     bindings: IBindingScope,
   ): MaybePromise<void> {
-    const binding = parseBindingExpression(source)
-    const variable: IStyleVariable = { name: styleVariableName(source, text), text }
     let latest = 0
 
     const push = (): MaybePromise<void> => {
@@ -526,20 +555,19 @@ export class StyleManager implements IClearable {
     }
   }
 
-  // A local timeline is named by its style and its frames, so components cannot
-  // clash over a name, and an overlay that retunes the frames gets a timeline of
-  // its own instead of the one its siblings still play.
-  private keyframeIdsOf(definition: IStyleDefinition): ReadonlyMap<string, string> {
+  // A timeline is named by its frames alone, so neither components nor
+  // applications on one page can clash over a name, identical timelines share
+  // one, and an overlay that retunes the frames gets a timeline of its own
+  // instead of the one its siblings still play.
+  private createKeyframeIds(definition: IStyleDefinition): ReadonlyMap<string, string> {
     return new Map(
-      Object.entries(definition.keyframes ?? {}).map(([name, frames]) => [
-        name,
-        `hx-${definition.name}-${name}-${hashStyleKey(JSON.stringify(frames))}`,
-      ]),
+      Object.entries(definition.keyframes ?? {}).map(([name, frames]) => [name, createStyleId(JSON.stringify(frames))]),
     )
   }
 
-  // An animation reference resolves against the style's own timelines first;
-  // any other name is left to the theme's shared ones.
+  // An animation reference to one of the style's timelines, its own or one it
+  // adopted from the theme, points at that timeline's id; any other name is left
+  // as written.
   private scopeAnimations(
     declarations: Readonly<Record<string, string>>,
     keyframes: ReadonlyMap<string, string>,
@@ -552,14 +580,79 @@ export class StyleManager implements IClearable {
 
     for (const [property, value] of Object.entries(declarations)) {
       scoped[property] = ANIMATION_PROPERTIES.has(property)
-        ? value.replace(/[^\s,]+/g, (token) => keyframes.get(token) ?? token)
+        ? value.replace(ANIMATION_TOKEN, (token) => keyframes.get(token) ?? token)
         : value
     }
 
     return scoped
   }
 
-  private expandApplies(definition: IStyleDefinition, groups: IThemeGroup): IStyleDefinition {
+  private playsAnimations(definition: IStyleDefinition): boolean {
+    return Object.values(definition.rules).some((declarations) =>
+      Object.keys(declarations).some((property) => ANIMATION_PROPERTIES.has(property)),
+    )
+  }
+
+  // A theme timeline a rule plays joins the style's own, unless a local one of
+  // the same name shadows it, so it is inserted, referenced and parametrized for
+  // the component that plays it exactly like a local one.
+  private adoptTimelines(
+    definition: IStyleDefinition,
+    shared: NonNullable<IStyleDefinition["keyframes"]>,
+  ): IStyleDefinition {
+    const keyframes = { ...definition.keyframes }
+
+    for (const declarations of Object.values(definition.rules)) {
+      for (const [property, value] of Object.entries(declarations)) {
+        if (!ANIMATION_PROPERTIES.has(property)) {
+          continue
+        }
+
+        for (const name of value.match(ANIMATION_TOKEN) ?? []) {
+          if (!Object.hasOwn(keyframes, name) && Object.hasOwn(shared, name)) {
+            keyframes[name] = shared[name]
+          }
+        }
+      }
+    }
+
+    return { ...definition, keyframes }
+  }
+
+  private namesCounterStyles(definition: IStyleDefinition): boolean {
+    return Object.values(definition.rules).some((declarations) =>
+      Object.entries(declarations).some(
+        ([property, value]) => COUNTER_STYLE_PROPERTIES.has(property) || COUNTER_FUNCTION.test(value),
+      ),
+    )
+  }
+
+  // The theme publishes its counter styles under ids, so a reference to one, in
+  // a rule or in a frame, points at its id, like a timeline reference does.
+  private scopeCounterStyles(definition: IStyleDefinition, ids: ReadonlyMap<string, string>): IStyleDefinition {
+    if (ids.size === 0) {
+      return definition
+    }
+
+    const rules: IStyleDefinition["rules"] = {}
+    const keyframes: NonNullable<IStyleDefinition["keyframes"]> = {}
+
+    for (const [signature, declarations] of Object.entries(definition.rules)) {
+      rules[signature] = mapCounterStyleNames(declarations, COUNTER_STYLE_PROPERTIES, ids)
+    }
+
+    for (const [name, frames] of Object.entries(definition.keyframes ?? {})) {
+      keyframes[name] = {}
+
+      for (const [stop, declarations] of Object.entries(frames)) {
+        keyframes[name][stop] = mapCounterStyleNames(declarations, COUNTER_STYLE_PROPERTIES, ids)
+      }
+    }
+
+    return { ...definition, rules, keyframes }
+  }
+
+  private expandApplies(definition: IStyleDefinition, tokens: IThemeTokenGroup): IStyleDefinition {
     if (!definition.applies) {
       return definition
     }
@@ -571,7 +664,7 @@ export class StyleManager implements IClearable {
       const declarations: Record<string, string> = {}
 
       for (const path of definition.applies[signature] ?? []) {
-        const node = resolveThemeNode(groups, path)
+        const node = resolveThemeTokenNode(tokens, path)
 
         if (node && typeof node === "object") {
           for (const [name, value] of Object.entries(node)) {
@@ -593,45 +686,31 @@ export class StyleManager implements IClearable {
     return result
   }
 
-  // Every binding source in a value is delivered per instance, except an
-  // unquoted theme token: the theme publishes those once, application-wide.
-  // A source inside a quoted string is delivered as text.
-  private declarationVariables(
+  // Every binding source becomes the id of the variable that carries it. An
+  // unquoted theme token reads the one the theme publishes, application-wide;
+  // every other source is delivered per instance, as text inside a quoted string.
+  private scopeVariables(
     declarations: Readonly<Record<string, string>>,
-    into = new Map<string, VariableSource>(),
-  ): VariableSource[] {
-    const add = (source: string, text: boolean): void => {
-      if (text || parseBindingExpression(source).type !== "theme") {
-        into.set(`${text ? "text" : "raw"} ${source}`, { source, text })
-      }
-    }
+    variables: Map<string, VariableBinding>,
+  ): IStyleDeclarations {
+    const scoped: IStyleDeclarations = {}
 
-    for (const value of Object.values(declarations)) {
-      for (const token of parseStyleValue(value)) {
-        if (token.kind === "binding") {
-          add(token.source, false)
-        } else if (token.kind === "string") {
-          for (const part of token.parts) {
-            if (part.kind === "binding") {
-              add(part.source, true)
-            }
-          }
+    for (const [property, value] of Object.entries(declarations)) {
+      scoped[property] = mapStyleValueSources(value, (source, text) => {
+        const binding = parseBindingExpression(source)
+
+        if (!text && binding.type === "theme") {
+          return createThemeVariableId(binding.value)
         }
-      }
+
+        const id = createStyleId(`${text ? "text" : "raw"} ${source}`, source)
+
+        variables.set(id, { variable: { id, text }, binding })
+
+        return id
+      })
     }
 
-    return [...into.values()]
-  }
-
-  private keyframeVariables(definition: IStyleDefinition): VariableSource[] {
-    const variables = new Map<string, VariableSource>()
-
-    for (const frames of Object.values(definition.keyframes ?? {})) {
-      for (const declarations of Object.values(frames)) {
-        this.declarationVariables(declarations, variables)
-      }
-    }
-
-    return [...variables.values()]
+    return scoped
   }
 }

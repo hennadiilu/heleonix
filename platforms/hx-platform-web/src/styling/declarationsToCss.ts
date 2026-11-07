@@ -1,5 +1,5 @@
 import { interpolateValue } from "./interpolateValue"
-import { vendorPrefixes } from "./vendorPrefixes"
+import { getVendorPrefixes } from "./getVendorPrefixes"
 
 export function declarationsToCss(declarations: Readonly<Record<string, string>>): string {
   const parts: string[] = []
@@ -7,7 +7,7 @@ export function declarationsToCss(declarations: Readonly<Record<string, string>>
   for (const [property, value] of Object.entries(declarations)) {
     const interpolated = interpolateValue(value)
 
-    for (const prefixed of vendorPrefixes(property)) {
+    for (const prefixed of getVendorPrefixes(property)) {
       parts.push(`${prefixed}: ${interpolated};`)
     }
 

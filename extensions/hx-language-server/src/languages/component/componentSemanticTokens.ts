@@ -8,7 +8,7 @@ import {
   ROOT_TAG,
   getOverrideTarget,
   parseBindingExpression,
-  soleExpression,
+  parseSoleExpression,
 } from "@heleonix/hx-language"
 import { IXmlAttribute, IXmlScan } from "@heleonix/hx-compiler-core"
 import { SemanticTokens, SemanticTokensBuilder } from "vscode-languageserver"
@@ -63,7 +63,7 @@ export function buildComponentSemanticTokens(doc: TextDocument, scan: IXmlScan):
   // Static text is a string literal; a run that is one `{...}` expression is
   // tokenized as the binding it holds.
   for (const node of scan.texts) {
-    const expression = soleExpression(node.value)
+    const expression = parseSoleExpression(node.value)
 
     if (!expression) {
       pushText(raw, node.value, node.start)
@@ -72,7 +72,7 @@ export function buildComponentSemanticTokens(doc: TextDocument, scan: IXmlScan):
     }
 
     const start = node.start + expression.start
-    const type = sourceTokenType(expression.text)
+    const type = classifySourceToken(expression.text)
     push(raw, start - 1, 1, type)
     pushBinding(raw, expression.text, start)
     push(raw, node.start + expression.end, 1, type)
@@ -114,7 +114,7 @@ function pushAttribute(raw: RawToken[], attr: IXmlAttribute): void {
     : isOverride
       ? TOKEN_TYPE.class
       : isExpression
-        ? sourceTokenType(attr.value)
+        ? classifySourceToken(attr.value)
         : TOKEN_TYPE.string
   const delimiterModifiers = isName ? TOKEN_MODIFIER.readonly : 0
 
@@ -236,7 +236,7 @@ function pushBinding(raw: RawToken[], value: string, base: number): void {
   }
 }
 
-function sourceTokenType(value: string): number {
+function classifySourceToken(value: string): number {
   const type = parseBindingExpression(value).type
 
   if (type === "dictionary") {

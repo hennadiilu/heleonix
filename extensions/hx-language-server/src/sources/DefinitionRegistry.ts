@@ -47,12 +47,12 @@ export class DefinitionRegistry {
     return index
   }
 
-  public metas(): IMetaDocument[] {
+  public getMetas(): IMetaDocument[] {
     const result: IMetaDocument[] = []
 
     for (const source of this.sources) {
-      if (source.metas) {
-        result.push(...source.metas())
+      if (source.getMetas) {
+        result.push(...source.getMetas())
       }
     }
 
@@ -105,7 +105,8 @@ export class DefinitionRegistry {
 
   public async updateFile(filePath: string, text?: string): Promise<DefinitionIndex> {
     const source = this.sources.find(
-      (candidate): candidate is IIncrementalDefinitionSource => isIncremental(candidate) && candidate.handles(filePath),
+      (candidate): candidate is IIncrementalDefinitionSource =>
+        isIncremental(candidate) && candidate.canHandle(filePath),
     )
 
     if (!source) {

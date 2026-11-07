@@ -56,6 +56,10 @@ MyFile.uk-UK.ext
 MyFile.dev.ext
 MyFile.customer1.ext
 
+A file applies only when the application declares every dimension and value its name carries; a file for any other
+dimension or value is never picked up. A package may therefore ship variants for dimensions an application does not
+support, and the application simply does not see them.
+
 ### MERGEABLE
 
 Mergeable resources for more specific dimensions can just override or add less specific dimensions to avoid full re-definitions and duplicates.
@@ -348,7 +352,7 @@ Syntax rules:
 - No core qualifier handles events: events are handled in \*.hxm and update properties; styles react to properties via
   `@hx-if` and `{prop}` bindings, so a style stays a pure function of state and merges cleanly across dimensions.
   Event-driven styling is possible as an opt-in custom qualifier like `@hx-on-raising` (see Style qualifiers below).
-- Since CSS cannot concatenate `var()` with a unit, `{someProp}px` compiles to `calc(var(--hx--some-prop) * 1px)`.
+- Since CSS cannot concatenate `var()` with a unit, `{someProp}px` compiles to `calc(var(--hx-<hash>) * 1px)`.
 
 Multiple roots (when a component definition has several root elements or components):
 
@@ -494,9 +498,9 @@ Animations:
 - A timeline is referenced by name from the regular `animation` / `animation-name` declaration:
   `animation: pulse {$Motion.slow} infinite;`. Names resolve against component-local timelines first, then the merged
   theme's shared timelines (see THEMES: `@keyframes` in \*.hxt) - a local timeline shadows a theme timeline of the same
-  name. Compiled names are scoped (`hx-MyComponent-pulse-<hash>` for local, the hash taken from the frames so a
-  dimension overlay retuning them gets a timeline of its own; app-scoped for theme timelines) and references are
-  rewritten, so names cannot clash across components.
+  name. Every timeline a component plays, local or from the theme, is emitted under a name taken from its frames alone
+  (`hx-<hash>`) and references are rewritten to it, so names cannot clash across components or across applications on
+  one page, identical timelines share one, and a dimension overlay retuning the frames gets a timeline of its own.
 - State-triggered animations are just `@hx-if` + `animation`: the animation runs while the property is truthy.
   Keyframes merge across dimension overlays per frame, like rules.
 
@@ -711,17 +715,23 @@ Codegen/runtime:
   the common language: web maps it 1:1, another platform maps the subset it implements and reports unsupported
   declarations. Turning definitions into actual styling (CSS classes, native style objects) is platform codegen in
   `platforms/*`.
-- On web, static values and `{$theme}` references become static CSS classes generated once. Themes publish
-  `--hx-<token-path>` CSS variables, so switching a theme or dimension is a variable swap with zero per-component work.
-- Every other source is a per-instance variable under the reserved `--hx--` prefix, which no token path can produce,
-  so a property can never shadow a theme token of the same name (`{spacingSm}` and `{$Spacing.sm}` are
-  `--hx--spacing-sm` and `--hx-spacing-sm`). `{prop}` references become `var(--hx--<prop>)` set via
+- Every name the runtime generates is an opaque id, `hx-<hash>`, hashed from what it names: a rule's resolved
+  conditions and declarations, a timeline's frames, a token's path, a source together with whether it sits inside a
+  quoted string. Ids carry no platform syntax, so every platform uses them as they are (web: `.hx-<hash>` classes,
+  `@keyframes hx-<hash>`, `--hx-<hash>` custom properties), and the hash alone decides what shares an id, so a property
+  can never shadow a theme token of the same name, nor the quoted and unquoted forms of one source share a variable. The
+  runtime core rewrites every source in a declaration to the id of the variable that carries it before a platform sees
+  it, so no platform parses binding syntax. A development build puts a readable hint from the source or token path
+  before a variable's hash (`--hx-some-prop-<hash>`, `--hx-colors-primary-<hash>`); the hint never changes what shares
+  an id. All of these names are internal: CSS outside the framework cannot rely on them.
+- On web, static values and `{$theme}` references become static CSS classes generated once. Themes publish one CSS
+  variable per token, so switching a theme or dimension is a variable swap with zero per-component work.
+- Every other source is a per-instance variable: `{prop}` references become `var(--hx-<hash>)` set via
   `style.setProperty` on each of the component's root elements when the property changes - per-instance, no class
-  regeneration. `{@Dict.key}` and `{#Config.path}` work the same way, named readably plus a content hash after a `--`
-  (`--hx--dict-labels-title--<hash>`), which no property path can produce either: they re-resolve under a dimension
-  switch and whenever a property their entry interpolates changes. A source inside a quoted string becomes a CSS-string
-  variable and the literal splits around it (`'Hi, ' var(...)`, which `content` concatenates); an unquoted theme token
-  is the one source read straight from the theme's published variables.
+  regeneration. `{@Dict.key}` and `{#Config.path}` work the same way: they re-resolve under a dimension switch and
+  whenever a property their entry interpolates changes. A source inside a quoted string becomes a CSS-string variable
+  and the literal splits around it (`'Hi, ' var(...)`, which `content` concatenates); an unquoted theme token is the one
+  source read straight from the theme's published variables.
 - `@hx-if` conditions toggle `data-*` attributes on every root element.
 - Scoped rules (`Style(for:path)`, `Style(for:Component)`) are resolved through the component tree, not through CSS
   descendant/child combinators: each scope group compiles to its own class, and the runtime applies that class to the
@@ -734,11 +744,10 @@ Codegen/runtime:
   declarations (`-webkit-`, `-moz-`, `-ms-`) next to the standard one where needed, driven by a built-in prefix table
   (generated at build time of the package itself, since framework packages are dependency-free). Prefixing happens
   when CSS is generated - never per-update at runtime and never in the compiled definition.
-- SSR: generated names are deterministic - the runtime core derives every class, keyframe and variable name from
-  what it composes (a rule's resolved conditions and declarations, a timeline's frames, a binding source), and
-  platforms only add their syntax (`.` for a class, `--` for a custom property) - so the server and the client
-  produce byte-identical CSS and class attributes, and hydration only attaches subscriptions - no style recomputation,
-  no DOM writes. Initial `@hx-if` states render as `data-*` attributes and `{prop}` values as
+- SSR: generated names are deterministic - the runtime core derives every id from what it names and hands the platform
+  only ids - so the server and the client produce byte-identical CSS and class attributes, provided both are built in
+  the same mode (development ids carry readable hints), and hydration only attaches subscriptions - no style
+  recomputation, no DOM writes. Initial `@hx-if` states render as `data-*` attributes and `{prop}` values as
   inline CSS variables directly in the HTML. Selector qualifiers are pure functions and SSR-safe by construction;
   runtime qualifiers must derive their initial state deterministically - from properties and the current dimension's
   dictionaries, configs and theme, which resolve identically on server and client - one more reason core qualifiers
@@ -761,48 +770,96 @@ same **block-style CSS-subset syntax** as `*.hxs` (shared parser); only the form
   (a color role with `bg`/`bgHovered`/`fg`, a type role with family/size/weight/line-height); flat scales fit on one
   compact line (`Spacing { xs: 4px; sm: 8px; md: 12px; }`).
 - **`{$Path.to.token}` references a token by its dot-path** - from styles, and from other theme values (aliasing).
-  References resolve against the merged theme (across dimension overlays and package/app sources), must resolve to an
-  existing token and must not form cycles (compile/LSP errors).
+  References resolve against the merged theme (with its base chain, across dimension overlays and package/app
+  sources), must resolve to an existing token and must not form cycles (compile/LSP errors).
 - Token names are identifiers, so numeric scale steps use a letter prefix by convention (e.g. `t0`...`t100`).
 - Comments are `/* block */` and `// line`, like in \*.hxs; `/** ... */` doc comments document the theme, a group or a
   token (see DOCUMENTATION COMMENTS).
 - **Bare identifier blocks are the arbitrary token tree; `@`-blocks are well-known CSS artifacts** with fixed semantics
   - the same two-namespace split as \*.hxs. Supported: `@keyframes` (animation timelines), `@font-face` (font
-    registrations), `@counter-style` (counter styles). They are theme-owned and dimension-mergeable like everything else
-    (`@keyframes` per frame, the others per descriptor), compiled into the theme definition beside `groups`, and emitted
-    once per application. Styles reference them by name (`animation: pulse ...`, `font-family: 'Inter'`,
-    `list-style: my-counter`); a component-local `@keyframes` shadows a theme timeline of the same name.
+    registrations), `@counter-style` (counter styles). They are theme-owned, dimension-mergeable and inherited like everything else
+    (`@keyframes` per frame, the others per descriptor) and compiled into the theme definition beside `tokens`. Font
+    faces and counter styles are emitted once per application, a timeline once a component plays it. Styles reference
+    them by name (`animation: pulse ...`, `font-family: 'Inter'`, `list-style: my-counter`); a component-local
+    `@keyframes` shadows a theme timeline of the same name. Like a timeline, a counter style is emitted under an opaque
+    id (`hx-<hash>`), taken from its name and the theme's counter styles as a whole, since one may extend or fall back
+    to another. References are rewritten to it - in `list-style` / `list-style-type`, in the style argument of
+    `counter()` / `counters()`, and in `system: extends`, `fallback` and `speak-as` between counter styles - so
+    applications on one page cannot clash over a counter style name. Timeline and counter style names are resolved
+    where a declaration writes them: one supplied through a bound value or a token is used as is, so switch between
+    them with `@hx-if` instead.
+  - A `@font-face` has no name of its own, so it is identified by its `font-family`, `font-weight`, `font-style`,
+    `font-stretch` and `unicode-range` (compared ignoring case, quotes and spacing; an absent one counts as absent).
+    An overlay face with the same identity merges into it per descriptor - repeating the identity and adding only
+    `font-display: swap;` retunes the face without restating its `src` - while a face of any other identity is added
+    (another weight, style or subset of the family). Two faces with the same identity in one file are a compile error.
 - Theme timelines may be parametrized with `{prop}` interpolation: the property resolves against each component
   instance that _plays_ the animation (on web, `var()` inside keyframes resolves per animated element, so one shared
   timeline serves per-instance values). Parameters are the timeline's API - document them with `/** @param ... */`;
   the LSP warns when a consuming component does not provide the property, because an unset parameter invalidates that
   frame's declaration at computed-value time - there is no implicit default.
 
-**One theme per application, split into partial files.** Unlike dictionaries and configs (many named definitions), the
-theme is deliberately singular - which is why `{$...}` references never carry a theme name. Every `*.hxt` file is a
-partial contribution to the application's one theme: the filename base (`Palette.hxt`, `Semantic.hxt`, `Motion.hxt`) is
-organizational only, dimensions stay per file (`Semantic.customer2.hxt`), and an overlay may override tokens defined
-in a differently-named partial (`Brand.customer2.hxt` may override `Palette` tokens from `Primitives.hxt`) - organize
-overlays by concern, not by forced name-pairing. Partials are not namespaces:
-all files contribute to the one shared token tree; there is no per-file scoping and no import syntax between partials.
+**Themes are named by their files.** Like every other kind, the filename base is the theme name and its dot segments
+are dimensions: a theme is one file per dimension (`Ocean.hxt`, `Ocean.customer2.hxt`), organized by the groups inside
+it rather than split across files. A repository or package may hold any number of themes - a package can ship several
+ready-made ones under neutral names (`Ocean`, `Slate`). `{$...}` references still never carry a theme name: an
+application has one active theme at a time, and a style resolves against whichever it is.
+
+- **An application uses the theme named after it** - the name it passes to `Application`, which also names its root
+  component - so every application in a monorepo or package has its own. A definition source receives that name in
+  `loadDefinitions(name, dimension)`, so an origin serving several applications (a CMS) tells their themes apart.
+- **`base:` in the frontmatter builds a theme on another one**, typically a package's:
+
+  ```css
+  ---
+  base: Ocean
+  ---
+  Brand { logo: {$Colors.Roles.Primary.bg}; }
+  ```
+
+  The base resolves completely first - across its sources and dimension overlays, its own base in turn - and the
+  theme is laid over it per token, `@keyframes` frame, `@font-face` and `@counter-style` descriptor. A theme's own
+  token therefore wins over a dimensioned token of its base, and aliases resolve against the whole chain, so a theme
+  may alias its base's tokens.
+
+- **The base is resolved per dimension, like a token**: the most specific matching file declaring `base:` wins, and
+  every theme of the chain resolves for the same dimension. A dimension overlay may therefore pick another base - one
+  way to let users choose among several color themes, switched like culture through the dimension manager:
+
+  ```
+  Shop.hxt          base: Ocean    the application's own tokens, on Ocean by default
+  Shop.slate.hxt    base: Slate    frontmatter alone is enough
+  ```
+
+- **`usage` and `base` answer different questions.** `usage: extend | override` decides how a file merges with the
+  less specific files and lower sources of the _same_ theme; `base:` names _another_ theme beneath it. An `override`
+  file starts the theme over from itself, its base included, so it restates `base:` to keep one - `Shop.slate.hxt` with
+  `usage: override` and `base: Slate` means "Slate as it is, without the application's tokens".
+- An unknown base, and themes built on each other in a cycle, are errors - reported by the analyzer at build time and
+  thrown as a `HeleonixError` at runtime.
 
 Merge rules:
 
-- Across dimension specificity: least- to most-specific with per-file `usage`, unchanged - regardless of which partial
-  file a token sits in.
-- Within the same specificity and the same source, two partials defining the same **leaf token** (or the same
-  `@`-artifact name) is a compile error - there is no principled order between sibling files, so collisions are
-  ambiguity, not intent. Contributing to the same _group_ from several files is fine as long as leaves stay disjoint.
-- Across sources, the later-registered source wins per leaf: packages ship default tokens, applications override them
-  without needing a dimension - same "defaults first, overrides later" direction as the DI bootstrap.
+- Across dimension specificity: least- to most-specific with per-file `usage`, unchanged.
+- Within one source, a theme has one file per dimension: two files of the same theme for the same dimension (the same
+  name in two folders) are an error.
+- Across sources, the later-registered source wins per leaf: an application source shipping `Ocean.hxt` patches the
+  package's Ocean for that application, without needing a dimension - same "defaults first, overrides later" direction
+  as the DI bootstrap. Patching keeps the name; deriving with `base:` gives a new one. Source order beats specificity,
+  so an application's undimensioned token beats a package's dimensioned one - dimension the override to limit it.
 
-The LSP derives everything from the indexed theme files, not from a schema - all partials form one token space:
-completion after `{$` and `.`, unknown-path and alias-cycle diagnostics, hover with the resolved value/alias chain,
-go-to-definition (to every partial defining the token) and find-references (from styles and theme aliases; a group's
-references include the `@hx-apply` sites expanding it) all work for whatever structure a theme defines.
+The LSP derives everything from the indexed theme files, not from a schema. Styles complete and validate `{$...}`
+against the tokens of every theme together, since a style does not know which theme will be active. Each theme file
+is checked against its own base chain under every dimension its theme's files name: its aliases must resolve there
+and must not cycle, and its base must exist and must not lead back to it - so an alias only an unrelated theme
+satisfies is reported. Hover shows the resolved value/alias chain, go-to-definition lists every theme file defining
+the token, and find-references (from styles and theme aliases; a group's references include the `@hx-apply` sites
+expanding it) work for whatever structure the themes define. A package's `hx.meta.json` carries its themes file by
+file (name, dimension, `usage`, `base`, tokens), so workspace themes build on and validate against them.
 
 Everything below is **one possible design system** built on these rules (used for the framework's own UI components) -
-not a structure the framework prescribes. It organizes tokens into two tiers:
+not a structure the framework prescribes. It organizes tokens into two tiers, each a theme of its own - `Semantic`
+built on `Primitives` - so ready-made themes can be built on `Semantic` and swap primitives only:
 
 1. **Primitives** - raw values with no meaning (palettes, font scales, spacing, shadows, motion). Never referenced by
    styles or components directly.
@@ -972,9 +1029,12 @@ Breakpoints {
 }
 ```
 
-Semantic.hxt (tier 2 - references only tier-1 tokens, never raw values):
+Semantic.hxt (tier 2 - built on tier 1, references only tier-1 tokens, never raw values):
 
 ```css
+---
+base: Primitives
+---
 Colors {
   /* surfaces: nested containers step through layers (canvas -> surface -> raised/overlay).
      Scheme-dependent values are inline: light-dark(lightValue, darkValue) - no dark overlay file exists. */
@@ -1032,7 +1092,10 @@ Elevation {
 }
 ```
 
-In this design system, styles and components reference **semantic tokens only, never primitives**.
+In this design system, styles and components reference **semantic tokens only, never primitives**. A ready-made theme
+is built on `Semantic` and overrides only primitives - `Ocean.hxt` with `base: Semantic` and its own `Palette` ramps -
+and since semantic tokens reach primitives through `var()` chains, every role follows. An application's own theme is
+then built on one of them.
 
 **Dark/light is a styling concern, not a dimension**: the scheme is a per-user browser/OS setting that can flip
 mid-session, so it is expressed _inside_ token values via native `light-dark(lightValue, darkValue)` rather than as an
@@ -1041,7 +1104,8 @@ needs to know the visitor's preference), no duplicated token set (unlike Materia
 theme stays a flat single-value map.
 
 A brand overlay (e.g. `Primitives.customer2.hxt`) _is_ a dimension - a build-level choice: it overrides just the brand
-ramp in `Palette` and maybe `Radii`, and every semantic token downstream follows.
+ramp in `Palette` and maybe `Radii`, and every semantic token downstream follows, in every theme built on `Primitives`
+that does not set those tokens itself.
 
 Rule of thumb: **dimensions for build-level variation** (brand, culture, env); **`light-dark()` + `color-scheme` for
 the color scheme**; **\*.hxs `@media` for other environmental adaptation** (`prefers-reduced-motion`,
@@ -1049,19 +1113,22 @@ the color scheme**; **\*.hxs `@media` for other environmental adaptation** (`pre
 
 Runtime/compilation:
 
-- There is no theme name at runtime: the provider aggregates every source's partials into the single merged theme for
-  the current dimension. A compiled partial keeps its filename only for diagnostics and go-to-definition.
+- The application's theme loads by its name for the dimension current when the load starts: each theme of the chain
+  resolves across sources and dimension overlays for that dimension, and the chain merges base first. The merged
+  theme is cached per dimension, so switching back to a dimension does not load it again.
 - Color scheme: scheme-dependent tokens use `light-dark()` values, and the application root component controls the
   scheme with an ordinary property-bound declaration in its own \*.hxs - `color-scheme: {scheme};` (`light dark` =
   follow the OS, `light`/`dark` = forced by an in-app setting). Scoped to the root host, so application instances on
   one page can hold different schemes; also switches UA-rendered UI (scrollbars, form controls). No framework
   machinery: no mode API, no attribute gating - the toggle is one existing `{prop}` binding.
-- Each token path becomes a CSS variable: `{$Colors.Roles.Primary.bg}` -> `--hx-colors-roles-primary-bg`; style
-  references compile to `var(...)`.
-- Aliases resolve as `var()` chains, not values: `--hx-colors-roles-primary-bg: var(--hx-palette-blue-t60)`. Switching
-  a dimension at runtime swaps only the overridden variables, scoped to the application's root host element - no style
-  recomputation, and DevTools shows the token chain. Since `@keyframes` frames reference tokens through the same
-  `var()` chains, a dimension switch retunes running animations too.
+- Each token becomes a CSS variable named by the opaque id of its path: `{$Colors.Roles.Primary.bg}` -> `--hx-<hash>`
+  (`--hx-colors-roles-primary-bg-<hash>` in a development build); style references compile to `var(...)`. The names are
+  internal, so CSS outside the framework cannot read tokens by name.
+- Aliases resolve as `var()` chains, not values: the variable of `Colors.Roles.Primary.bg` holds `var(--hx-<hash>)`,
+  a reference to the variable of `Palette.Blue.t60`. Switching a dimension at runtime swaps only the overridden
+  variables, scoped to the application's root host element - no style recomputation, and DevTools shows the token chain
+  (readably in a development build). Since `@keyframes` frames reference tokens through the same `var()` chains, a dimension switch
+  retunes running animations too.
 - Registering `--hx-*` variables via CSS `@property` (typed tokens: enables smoothly _transitioning_ a token's value,
   e.g. animated dark-mode color changes) is reserved as a web-codegen enhancement - it is derivable from the theme, not
   theme syntax.

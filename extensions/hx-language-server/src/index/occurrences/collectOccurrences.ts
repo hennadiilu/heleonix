@@ -15,20 +15,20 @@ import {
   getOverrideTarget,
   isBindingExpression,
   parseBindingExpression,
-  soleExpression,
+  parseSoleExpression,
 } from "@heleonix/hx-language"
-import { definitionName } from "../../languages/jsonc/definitionName"
-import { headSegment } from "../../references/headSegment"
+import { extractDefinitionName } from "../../languages/jsonc/extractDefinitionName"
+import { extractHeadSegment } from "../../references/extractHeadSegment"
 import type { IInterpolationRef } from "../../references/IInterpolationRef"
 import type { IThemeReference } from "../../references/IThemeReference"
-import { inlineOverrideScopes, scopeOwnerAt } from "../../references/inlineOverrideScopes"
+import { collectInlineOverrideScopes, findScopeOwnerAt } from "../../references/collectInlineOverrideScopes"
 import { splitComponentPrefix } from "../../references/splitComponentPrefix"
 import { IParsedFile } from "../parseFile"
 import { IFileOccurrences } from "./IFileOccurrences"
 import { IPropertyBase } from "./IPropertyBase"
 import { IRawOccurrence } from "./IRawOccurrence"
 import { OccurrenceRole } from "./OccurrenceRole"
-import { lineStartsOf } from "./lineStartsOf"
+import { computeLineStarts } from "./computeLineStarts"
 
 // Inline component name declared by a leading comment, e.g. `<!--CustomAddButton-->`.
 // Mirrors the pattern used while indexing in WorkspaceDefinitionSource.
@@ -36,7 +36,7 @@ const COMPONENT_COMMENT = new RegExp(`<!--\\s*(${IDENTIFIER_PATTERN}(?:\\.${IDEN
 
 export function collectOccurrences(filePath: string, source: string, parsed: IParsedFile): IFileOccurrences {
   const raw: IRawOccurrence[] = []
-  const name = definitionName(filePath)
+  const name = extractDefinitionName(filePath)
 
   if (parsed.kind === "component") {
     collectComponent(name, source, parsed.scan, raw)
@@ -54,7 +54,7 @@ export function collectOccurrences(filePath: string, source: string, parsed: IPa
     collectThemeReferences(parsed.themeReferences, raw)
   }
 
-  return { filePath, lineStarts: lineStartsOf(source), raw }
+  return { filePath, lineStarts: computeLineStarts(source), raw }
 }
 
 // --- Components (*.hxm) -------------------------------------------------------
@@ -66,9 +66,9 @@ function collectComponent(fileName: string, source: string, scan: IXmlScan, raw:
 
   // Bindings inside an inline `<target:Component>` override belong to that
   // override's own anonymous scope, not the enclosing file component.
-  const scopes = inlineOverrideScopes(scan, fileName)
-  const ownersAt = (offset: number): readonly string[] => {
-    const owner = scopeOwnerAt(offset, scopes)
+  const scopes = collectInlineOverrideScopes(scan, fileName)
+  const resolveOwnersAt = (offset: number): readonly string[] => {
+    const owner = findScopeOwnerAt(offset, scopes)
 
     return owner ? [owner] : componentNames
   }
@@ -142,18 +142,18 @@ function collectComponent(fileName: string, source: string, scan: IXmlScan, raw:
       }
 
       if (attr.value) {
-        collectBinding(attr.value, attr.valueStart, ownersAt(attr.valueStart), raw)
+        collectBinding(attr.value, attr.valueStart, resolveOwnersAt(attr.valueStart), raw)
       }
     }
   }
 
   for (const node of scan.texts) {
-    const expression = node.cdata ? undefined : soleExpression(node.value)
+    const expression = node.cdata ? undefined : parseSoleExpression(node.value)
 
     if (expression) {
       const start = node.start + expression.start
 
-      collectBinding(expression.text, start, ownersAt(start), raw)
+      collectBinding(expression.text, start, resolveOwnersAt(start), raw)
     }
   }
 }
@@ -169,7 +169,7 @@ function isComponentTag(name: string): boolean {
 }
 
 function collectOverrideValue(isExpression: boolean, rawValue: string, base: number, raw: IRawOccurrence[]): void {
-  const span = sourceSpan(rawValue, base)
+  const span = extractSourceSpan(rawValue, base)
 
   if (!span.text) {
     return
@@ -217,7 +217,7 @@ function collectBinding(
   componentNames: readonly string[],
   raw: IRawOccurrence[],
 ): void {
-  const span = sourceSpan(rawValue, base)
+  const span = extractSourceSpan(rawValue, base)
 
   if (!span.text || !isBindingExpression(rawValue)) {
     return
@@ -423,14 +423,14 @@ function pushProperty(
   end: number,
 ): void {
   const { prefix, path: propertyPath } = splitComponentPrefix(name)
-  const head = headSegment(propertyPath)
+  const head = extractHeadSegment(propertyPath)
 
   if (head) {
     raw.push({ kind: "property", role, base, prefix, head, start, end })
   }
 }
 
-function sourceSpan(rawValue: string, base: number): { text: string; start: number; end: number } {
+function extractSourceSpan(rawValue: string, base: number): { text: string; start: number; end: number } {
   const pipe = rawValue.indexOf(CONVERTER_PIPE)
   const src = pipe >= 0 ? rawValue.slice(0, pipe) : rawValue
   const lead = src.length - src.trimStart().length

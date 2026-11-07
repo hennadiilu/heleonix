@@ -6,7 +6,7 @@ import { IXmlScan } from "./xml/IXmlScan"
 import { scanXml } from "./xml/scanXml"
 import { splitFrontmatter } from "./jsonc/Frontmatter"
 import type { IFrontmatterDocument } from "./jsonc/IFrontmatterDocument"
-import { xmlRootDocs } from "./docs/xmlRootDocs"
+import { findXmlRootDocs } from "./docs/findXmlRootDocs"
 import { Errors } from "./errors/Errors"
 import { HeleonixCompilerError } from "./errors/HeleonixCompilerError"
 
@@ -57,7 +57,7 @@ export abstract class XmlCompiler<TResult> {
   }
 
   protected extractDocs(scan: IXmlScan, source: string): IDocs | undefined {
-    return xmlRootDocs(scan, source, this.rootTag)
+    return findXmlRootDocs(scan, source, this.rootTag)
   }
 
   protected abstract compileElement(

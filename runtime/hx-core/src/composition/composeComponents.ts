@@ -30,7 +30,7 @@ export function composeComponents(
     styles: StyleManager | undefined
     clearables: ClearableCollection
   },
-): { components: ComponentManager; componentContext: IComponentContext; isHeadless: boolean } {
+): { components: ComponentManager; componentContext: IComponentContext } {
   const loader = createDefinitionLoader(bootstrap.componentDefinition, ComponentDefinitionLoader, deps.dimensions, [
     new FrameworkComponentDefinitionSource(),
     ...deps.runtime.componentDefinitionSources,
@@ -61,5 +61,5 @@ export function composeComponents(
     actions: deps.actions,
   }
 
-  return { components, componentContext, isHeadless: loader === undefined }
+  return { components, componentContext }
 }

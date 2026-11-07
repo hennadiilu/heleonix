@@ -1,5 +1,6 @@
 import type { IScheduler, IStyleEffect, IStyleVariable } from "@heleonix/hx-core"
-import { cssVariableValue } from "./cssVariableValue"
+import { formatCssVariableProperty } from "./formatCssVariableProperty"
+import { formatCssVariableValue } from "./formatCssVariableValue"
 
 export class WebStyleEffect implements IStyleEffect {
   private readonly roots: readonly HTMLElement[]
@@ -28,8 +29,8 @@ export class WebStyleEffect implements IStyleEffect {
   }
 
   public setVariable(variable: IStyleVariable, value: string): void {
-    const property = `--${variable.name}`
-    const css = cssVariableValue(variable, value)
+    const property = formatCssVariableProperty(variable.id)
+    const css = formatCssVariableValue(variable, value)
 
     this.scheduler.scheduleCommit(() => {
       for (const root of this.roots) {
@@ -43,7 +44,7 @@ export class WebStyleEffect implements IStyleEffect {
   }
 
   public removeVariable(variable: IStyleVariable): void {
-    const property = `--${variable.name}`
+    const property = formatCssVariableProperty(variable.id)
 
     this.scheduler.scheduleCommit(() => {
       for (const root of this.roots) {

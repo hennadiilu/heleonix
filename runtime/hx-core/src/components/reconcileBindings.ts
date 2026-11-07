@@ -14,7 +14,7 @@ export async function reconcileBindings(
   newProps: IComponentProperty[] | undefined,
   apply: (property: IComponentProperty) => MaybePromise<void>,
   remove: (property: IComponentProperty) => void,
-  refresh: (property: IComponentProperty) => void,
+  refresh: (property: IComponentProperty) => MaybePromise<void>,
 ): Promise<void> {
   const oldMap = new Map<string, IComponentProperty>()
 
@@ -43,7 +43,7 @@ export async function reconcileBindings(
       remove(oldProp)
       await apply(newProp)
     } else {
-      refresh(newProp)
+      await refresh(newProp)
     }
   }
 }

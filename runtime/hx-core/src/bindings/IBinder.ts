@@ -12,7 +12,7 @@ export interface IBinder {
 
   unbind(targetFQ: FQPropertyName): void
 
-  rebind(targetFQ: FQPropertyName, binding: IBindingExpression, scopeFQ: FQComponentName): void
+  rebind(targetFQ: FQPropertyName, binding: IBindingExpression, scopeFQ: FQComponentName): MaybePromise<void>
 
   getActiveEndpoints(fqComponentName: FQComponentName): readonly string[]
 }

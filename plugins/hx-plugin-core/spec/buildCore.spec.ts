@@ -5,9 +5,9 @@ import {
   PackageMetaBuilder,
   PackageValidation,
   buildLevelOf,
-  configReportOf,
+  createConfigReport,
   isSkipped,
-  packageTypeHosts,
+  createPackageTypeHosts,
   parseAssetFileName,
   resolveBuildSettings,
   type IAssetFile,
@@ -61,13 +61,14 @@ function createPackage(): string {
     `---\nprops: { tone: 'calm' | 'loud' }\n---\n<Component><Label name="label" />{@Labels.missing}</Component>`,
   )
   write("src/Label.hxm", "<Component><Content /></Component>")
-  write("src/Theme.hxt", "Palette { accent: red; }")
+  write("src/Foundation.hxt", "Palette { accent: black; }")
+  write("src/Web.hxt", "---\nbase: Foundation\n---\nPalette { accent: red; }")
   write("src/fixtures/Fake.hxd", `{ "fake": "Fake" }`)
 
   return root
 }
 
-function sourcesOf(root: string, settings: ReturnType<typeof resolveBuildSettings>): IAssetFile[] {
+function collectSources(root: string, settings: ReturnType<typeof resolveBuildSettings>): IAssetFile[] {
   const sources: IAssetFile[] = []
 
   const walk = (dir: string): void => {
@@ -156,7 +157,7 @@ describe("buildLevelOf", () => {
   })
 })
 
-describe("configReportOf", () => {
+describe("createConfigReport", () => {
   const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "hx-config-report-")))
 
   afterAll(() => {
@@ -166,7 +167,7 @@ describe("configReportOf", () => {
   it("then reports a broken configuration as a build error at the line and column at fault", () => {
     fs.writeFileSync(path.join(root, "hx.config.json"), `{\n  "include": ["src"]\n  "exclude": []\n}`)
 
-    const report = configReportOf(resolveBuildSettings(root).lookup)
+    const report = createConfigReport(resolveBuildSettings(root).lookup)
 
     expect(report?.level).toBe("error")
     expect(report?.text).toMatch(/^HX_PLUGIN_0600: /)
@@ -183,8 +184,8 @@ describe("PackageValidation", () => {
 
   it("then reports findings at their configured build levels", async () => {
     const settings = resolveBuildSettings(root)
-    const validation = new PackageValidation(packageTypeHosts(root, settings), [], settings)
-    const reports = await validation.reports(sourcesOf(root, settings))
+    const validation = new PackageValidation(createPackageTypeHosts(root, settings), [], settings)
+    const reports = await validation.collectReports(collectSources(root, settings))
 
     expect(reports.map((report) => [report.level, report.code])).toEqual([["warning", "HX_ANALYZER_0002"]])
     expect(reports[0].text).toContain(`${path.join(root, "src", "Badge.hxm")}:`)
@@ -193,10 +194,10 @@ describe("PackageValidation", () => {
   it("then forgets a source once it is gone", async () => {
     const settings = resolveBuildSettings(root)
     const validation = new PackageValidation([], [], { ...settings, failOnWarnings: true })
-    const sources = sourcesOf(root, settings)
+    const sources = collectSources(root, settings)
 
-    expect((await validation.reports(sources)).map((report) => report.level)).toEqual(["error"])
-    expect(await validation.reports(sources.filter((asset) => asset.name !== "Badge"))).toEqual([])
+    expect((await validation.collectReports(sources)).map((report) => report.level)).toEqual(["error"])
+    expect(await validation.collectReports(sources.filter((asset) => asset.name !== "Badge"))).toEqual([])
   })
 })
 
@@ -209,14 +210,17 @@ describe("PackageMetaBuilder", () => {
 
   it("then describes the package's sources and its own classes, leaving out excluded ones", async () => {
     const settings = resolveBuildSettings(root)
-    const builder = new PackageMetaBuilder(root, packageTypeHosts(root, settings))
-    const { meta, failures } = await builder.build(sourcesOf(root, settings))
+    const builder = new PackageMetaBuilder(root, createPackageTypeHosts(root, settings))
+    const { meta, failures } = await builder.build(collectSources(root, settings))
 
     expect(failures).toEqual([])
     expect(meta.package).toBe("@acme/web")
     expect(meta.version).toBe("2.1.0")
     expect(meta.converters?.map((entry) => entry.name)).toEqual(["Truncate"])
-    expect(meta.themeTokens).toEqual({ "Palette.accent": "red" })
+    expect(meta.themes).toEqual([
+      { name: "Foundation", dimension: {}, tokens: { "Palette.accent": "black" } },
+      { name: "Web", dimension: {}, base: "Foundation", tokens: { "Palette.accent": "red" } },
+    ])
 
     const badge = meta.components?.find((entry) => entry.name === "Badge")
 

@@ -11,7 +11,7 @@ const toggle = {
   source: `<Component><button click.type={isSaving} /></Component>`,
 }
 
-function analyzerWith(
+function createAnalyzer(
   ...files: { path: string; ext: string; name: string; dimension: {}; source: string }[]
 ): Analyzer {
   const analyzer = new Analyzer()
@@ -29,14 +29,14 @@ function toggleStyle(source: string): { path: string; ext: string; name: string;
   return { path: "/src/Toggle.hxs", ext: EXT_STYLE, name: "Toggle", dimension: {}, source }
 }
 
-function stateWarnings(diagnostics: { code: string; subject?: string }[]): (string | undefined)[] {
+function filterStateWarnings(diagnostics: { code: string; subject?: string }[]): (string | undefined)[] {
   return diagnostics.filter((d) => d.code === "HX_ANALYZER_0104").map((d) => d.subject)
 }
 
 describe("Analyzer style state reads (0104)", () => {
   describe("given an @hx-if subject in the component's pool", () => {
     it("then reports nothing", async () => {
-      const result = await analyzerWith(toggle, toggleStyle(`@hx-if(value: {isSaving}) { opacity: 1; }`)).analyze()
+      const result = await createAnalyzer(toggle, toggleStyle(`@hx-if(value: {isSaving}) { opacity: 1; }`)).analyze()
 
       expect(result).toEqual([])
     })
@@ -44,19 +44,19 @@ describe("Analyzer style state reads (0104)", () => {
 
   describe("given an @hx-if subject outside the pool", () => {
     it("then warns that the state path resolves to nothing", async () => {
-      const result = await analyzerWith(toggle, toggleStyle(`@hx-if(value: {typo}) { opacity: 1; }`)).analyze()
+      const result = await createAnalyzer(toggle, toggleStyle(`@hx-if(value: {typo}) { opacity: 1; }`)).analyze()
 
-      expect(stateWarnings(result)).toEqual(["typo"])
+      expect(filterStateWarnings(result)).toEqual(["typo"])
     })
   })
 
   describe("given a {prop} interpolation in a declaration value", () => {
     it("then validates it against the pool", async () => {
-      const ok = await analyzerWith(toggle, toggleStyle(`box-shadow: 0 {isSaving}px red;`)).analyze()
-      expect(stateWarnings(ok)).toEqual([])
+      const ok = await createAnalyzer(toggle, toggleStyle(`box-shadow: 0 {isSaving}px red;`)).analyze()
+      expect(filterStateWarnings(ok)).toEqual([])
 
-      const bad = await analyzerWith(toggle, toggleStyle(`box-shadow: 0 {ghost}px red;`)).analyze()
-      expect(stateWarnings(bad)).toEqual(["ghost"])
+      const bad = await createAnalyzer(toggle, toggleStyle(`box-shadow: 0 {ghost}px red;`)).analyze()
+      expect(filterStateWarnings(bad)).toEqual(["ghost"])
     })
   })
 
@@ -70,7 +70,7 @@ describe("Analyzer style state reads (0104)", () => {
     }
 
     it("then skips state validation", async () => {
-      expect(stateWarnings(await analyzerWith(orphan).analyze())).toEqual([])
+      expect(filterStateWarnings(await createAnalyzer(orphan).analyze())).toEqual([])
     })
   })
 
@@ -91,7 +91,7 @@ describe("Analyzer style state reads (0104)", () => {
     }
 
     it("then skips (pool not inferable, avoids guesswork)", async () => {
-      expect(stateWarnings(await analyzerWith(plain, plainStyle).analyze())).toEqual([])
+      expect(filterStateWarnings(await createAnalyzer(plain, plainStyle).analyze())).toEqual([])
     })
   })
 })

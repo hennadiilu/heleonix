@@ -33,7 +33,7 @@ export class PackageValidation {
    * The findings over the package's current sources, at their build levels. A source's own compile errors are
    * left to whatever compiles it (a bundler's loader); the cross-file findings are reported here.
    */
-  public async reports(sources: readonly IAssetFile[]): Promise<IBuildReport[]> {
+  public async collectReports(sources: readonly IAssetFile[]): Promise<IBuildReport[]> {
     const current = new Set<string>()
 
     for (const asset of sources) {

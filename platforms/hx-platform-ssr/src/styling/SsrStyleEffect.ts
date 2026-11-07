@@ -1,5 +1,5 @@
 import type { IStyleEffect, IStyleVariable } from "@heleonix/hx-core"
-import { cssVariableValue } from "@heleonix/hx-platform-web"
+import { formatCssVariableProperty, formatCssVariableValue } from "@heleonix/hx-platform-web"
 import type { SsrElementState } from "./SsrElementState"
 
 export class SsrStyleEffect implements IStyleEffect {
@@ -18,8 +18,8 @@ export class SsrStyleEffect implements IStyleEffect {
   }
 
   public setVariable(variable: IStyleVariable, value: string): void {
-    const property = `--${variable.name}`
-    const css = cssVariableValue(variable, value)
+    const property = formatCssVariableProperty(variable.id)
+    const css = formatCssVariableValue(variable, value)
 
     if (css === undefined) {
       this.state.styles.delete(property)
@@ -29,7 +29,7 @@ export class SsrStyleEffect implements IStyleEffect {
   }
 
   public removeVariable(variable: IStyleVariable): void {
-    this.state.styles.delete(`--${variable.name}`)
+    this.state.styles.delete(formatCssVariableProperty(variable.id))
   }
 
   public addClass(id: string): void {

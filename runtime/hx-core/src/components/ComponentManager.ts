@@ -22,6 +22,8 @@ import type { IClearable } from "../common/IClearable"
 
 const EMPTY_OVERRIDES: readonly IComponentOverride[] = Object.freeze([])
 
+const DEFAULT_COMPONENT_TYPE = "DeclarativeComponent"
+
 interface OverrideResolution {
   swap: IComponentOverride | undefined
   inherited: IComponentOverride[]
@@ -34,6 +36,17 @@ export class ComponentManager implements IComponentManager, IClearable {
   // starts the deeper scope; consulted when that instance renders its own
   // definition. Keyed weakly so entries drop when the component is collected.
   private readonly inheritedOverrides = new WeakMap<Component, readonly IComponentOverride[]>()
+
+  private run = 0
+
+  // Each component remembers the run it was built in, and a child inherits its
+  // parent's, so work resumed after a stop is recognized as stale even when it
+  // only reaches this manager once the stop has already happened.
+  private readonly runs = new WeakMap<Component, number>()
+
+  // An instance replaced by an update stays among its parent's children until
+  // the parent's reconcile settles, so a stop in between reaches it again.
+  private readonly destroyed = new WeakSet<Component>()
 
   public constructor(
     // Absent when the application bootstraps no component definitions: it has no
@@ -51,6 +64,8 @@ export class ComponentManager implements IComponentManager, IClearable {
 
   public clear(): void {
     this.anonymousComponentCounter = 0
+
+    this.run += 1
   }
 
   public async build(
@@ -59,10 +74,16 @@ export class ComponentManager implements IComponentManager, IClearable {
     scopedParent: Component | undefined,
     platformParent: PlatformComponent | undefined,
   ): Promise<Component> {
+    const run = this.runOf(parent)
+
+    this.ensureRun(run, usage.tag)
+
     const fqComponentName = this.computeNewFQComponentName(usage, parent)
 
     const resolution = this.resolveScopeOverrides(usage, scopedParent)
     const definition = await this.resolveDefinition(usage, resolution.swap, scopedParent)
+
+    this.ensureRun(run, usage.tag)
 
     if (!definition) {
       throw new HeleonixError(Errors.unknownComponent, usage.tag)
@@ -70,25 +91,60 @@ export class ComponentManager implements IComponentManager, IClearable {
 
     const instance = this.createComponent(definition)
 
+    this.runs.set(instance, run)
+
     if (resolution.inherited.length > 0) {
       this.inheritedOverrides.set(instance, resolution.inherited)
     }
 
-    await instance.build(fqComponentName, definition, usage, parent, scopedParent, platformParent)
+    // A stop while the instance is still unmounted leaves it to no one, so it
+    // is destroyed here, releasing whatever it bound before the stop.
+    try {
+      await instance.build(fqComponentName, definition, usage, parent, scopedParent, platformParent)
 
-    await this.styles?.apply(instance)
+      this.ensureRun(run, usage.tag)
+
+      await this.styles?.apply(instance)
+
+      this.ensureRun(run, usage.tag)
+    } catch (e) {
+      if (run !== this.run) {
+        this.destroy(instance)
+      }
+
+      throw e
+    }
 
     instance.mount()
 
     return instance
   }
 
-  public async update(component: Component, newUsage: IComponentUsage): Promise<void> {
+  // An update that resolves to another component - a dimension or a bound
+  // override naming a different one - replaces the instance rather than giving it
+  // a definition its class was not built for; the caller keeps what is returned.
+  public async update(component: Component, newUsage: IComponentUsage): Promise<Component> {
+    const run = this.runOf(component)
+
+    this.ensureRun(run, newUsage.tag)
+
     const resolution = this.resolveScopeOverrides(newUsage, component.scopedParent)
     const newDefinition = await this.resolveDefinition(newUsage, resolution.swap, component.scopedParent)
 
+    this.ensureRun(run, newUsage.tag)
+
     if (!newDefinition) {
       throw new HeleonixError(Errors.unknownComponent, newUsage.tag)
+    }
+
+    if (!this.isSameComponent(component.definition, newDefinition)) {
+      const { parent, scopedParent, platformParent } = component
+
+      // Before the build: a named usage keeps its fully-qualified name, so
+      // destroying afterwards would unbind what the replacement just bound.
+      this.destroy(component)
+
+      return this.build(newUsage, parent, scopedParent, platformParent)
     }
 
     if (resolution.inherited.length > 0) {
@@ -98,9 +154,23 @@ export class ComponentManager implements IComponentManager, IClearable {
     }
 
     await component.update(newDefinition, newUsage)
+
+    this.ensureRun(run, newUsage.tag)
+
+    await this.styles?.apply(component)
+
+    this.ensureRun(run, newUsage.tag)
+
+    return component
   }
 
   public destroy(component: Component): void {
+    if (this.destroyed.has(component)) {
+      return
+    }
+
+    this.destroyed.add(component)
+
     component.unmount()
 
     this.styles?.remove(component)
@@ -118,8 +188,19 @@ export class ComponentManager implements IComponentManager, IClearable {
     return getScopedPropertyName(component.fqName, fqPropertyName)
   }
 
+  // A component this manager did not build belongs to no earlier run.
+  private runOf(component: Component | undefined): number {
+    return (component ? this.runs.get(component) : undefined) ?? this.run
+  }
+
+  private ensureRun(run: number, tag: string): void {
+    if (run !== this.run) {
+      throw new HeleonixError(Errors.staleComponent, tag)
+    }
+  }
+
   private resolveScopeOverrides(usage: IComponentUsage, scopedParent: Component | undefined): OverrideResolution {
-    const active = this.activeOverridesOf(scopedParent)
+    const active = this.getActiveOverrides(scopedParent)
 
     if (active.length === 0) {
       return { swap: undefined, inherited: [] }
@@ -147,7 +228,7 @@ export class ComponentManager implements IComponentManager, IClearable {
     return { swap: nameLeaf ?? tagLeaf, inherited }
   }
 
-  private activeOverridesOf(scopedParent: Component | undefined): readonly IComponentOverride[] {
+  private getActiveOverrides(scopedParent: Component | undefined): readonly IComponentOverride[] {
     if (!scopedParent) {
       return EMPTY_OVERRIDES
     }
@@ -219,8 +300,14 @@ export class ComponentManager implements IComponentManager, IClearable {
     }
   }
 
+  private isSameComponent(current: IComponentDefinition, next: IComponentDefinition): boolean {
+    return (
+      current.tag === next.tag && (current.type ?? DEFAULT_COMPONENT_TYPE) === (next.type ?? DEFAULT_COMPONENT_TYPE)
+    )
+  }
+
   private createComponent(definition: IComponentDefinition): Component {
-    const typeName = definition.type ?? "DeclarativeComponent"
+    const typeName = definition.type ?? DEFAULT_COMPONENT_TYPE
 
     const ctor = this.componentCtors.get(typeName)
 

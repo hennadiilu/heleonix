@@ -92,7 +92,7 @@ describe("TypeResolver over several projects", () => {
 
   it("then discovers the classes of every project, a file shared by two projects once", () => {
     expect(resolver.discover().map((found) => found.name)).toEqual(["Truncate"])
-    expect(resolver.qualifiers().map((found) => [found.name, found.file])).toEqual([
+    expect(resolver.getQualifiers().map((found) => [found.name, found.file])).toEqual([
       ["If", path.join(root, "packages", "ui", "src", "IfQualifier.ts").split(path.sep).join("/")],
     ])
   })
@@ -110,7 +110,7 @@ describe("TypeResolver over several projects", () => {
     const scoped = new TypeResolver(hosts, (fileName) => fileName.includes("/app/"))
 
     expect(scoped.discover().map((found) => found.name)).toEqual(["Truncate"])
-    expect(scoped.qualifiers()).toEqual([])
+    expect(scoped.getQualifiers()).toEqual([])
     expect(reads).not.toHaveBeenCalled()
   })
 
@@ -209,23 +209,23 @@ describe("createNodeTypeProgramHosts in a monorepo whose root has no tsconfig", 
   })
 
   it("then discovers every package's classes, leaving out excluded files", () => {
-    const hosts = (exclude: string[]): ReturnType<typeof createNodeTypeProgramHosts> =>
+    const createHosts = (exclude: string[]): ReturnType<typeof createNodeTypeProgramHosts> =>
       createNodeTypeProgramHosts([root], { projects: PROJECTS, excludeDirs: EXCLUDE_DIRS, exclude })
 
-    expect(new TypeResolver(hosts([])).discover().map((found) => found.name)).toEqual(["Truncate", "Fake"])
+    expect(new TypeResolver(createHosts([])).discover().map((found) => found.name)).toEqual(["Truncate", "Fake"])
 
-    const resolver = new TypeResolver(hosts(["**/spec/**"]))
+    const resolver = new TypeResolver(createHosts(["**/spec/**"]))
 
     expect(resolver.discover().map((found) => found.name)).toEqual(["Truncate"])
-    expect(resolver.qualifiers().map((found) => found.name)).toEqual(["If"])
+    expect(resolver.getQualifiers().map((found) => found.name)).toEqual(["If"])
   })
 
   it("then takes a literal project as a config file or a folder holding one", () => {
-    const projectDirs = (projects: string[]): string[] =>
+    const collectProjectDirs = (projects: string[]): string[] =>
       createNodeTypeProgramHosts([root], { projects }).map((host) => host.projectDir)
 
-    expect(projectDirs(["packages/ui"])).toEqual([path.join(root, "packages", "ui")])
-    expect(projectDirs(["apps/web/tsconfig.app.json"])).toEqual([path.join(root, "apps", "web")])
+    expect(collectProjectDirs(["packages/ui"])).toEqual([path.join(root, "packages", "ui")])
+    expect(collectProjectDirs(["apps/web/tsconfig.app.json"])).toEqual([path.join(root, "apps", "web")])
   })
 
   it("then falls back to the nearest tsconfig above a root no pattern matches in", () => {

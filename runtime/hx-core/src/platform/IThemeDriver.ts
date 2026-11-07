@@ -1,7 +1,5 @@
-import type { IThemeDefinition } from "@heleonix/hx-language"
+import type { ITheme } from "./ITheme"
 
 export interface IThemeDriver {
-  applyTokens(tokens: ReadonlyMap<string, string>): void
-
-  applyArtifacts(theme: IThemeDefinition): void
+  apply(theme: ITheme): void
 }

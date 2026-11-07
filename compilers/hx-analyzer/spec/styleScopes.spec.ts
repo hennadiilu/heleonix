@@ -13,7 +13,7 @@ const card = {
 </Component>`,
 }
 
-function analyzerWith(
+function createAnalyzer(
   ...files: { path: string; ext: string; name: string; dimension: {}; source: string }[]
 ): Analyzer {
   const analyzer = new Analyzer()
@@ -30,16 +30,16 @@ function analyzerWith(
   return analyzer
 }
 
-function style(source: string): { path: string; ext: string; name: string; dimension: {}; source: string } {
+function createStyleFile(source: string): { path: string; ext: string; name: string; dimension: {}; source: string } {
   return { path: "/src/Card.hxs", ext: EXT_STYLE, name: "Card", dimension: {}, source }
 }
 
 describe("Analyzer @hx-style(for:) scope validation (0006)", () => {
   describe("given control-name and base-type scope paths", () => {
     it("then resolves them with no diagnostics", async () => {
-      const result = await analyzerWith(
+      const result = await createAnalyzer(
         card,
-        style(`@hx-style(for: head.menu.item) { color: red; }\n@hx-style(for: Component) { color: blue; }`),
+        createStyleFile(`@hx-style(for: head.menu.item) { color: red; }\n@hx-style(for: Component) { color: blue; }`),
       ).analyze()
 
       expect(result).toEqual([])
@@ -48,7 +48,7 @@ describe("Analyzer @hx-style(for:) scope validation (0006)", () => {
 
   describe("given a bogus single segment", () => {
     it("then reports the unknown scope segment", async () => {
-      const result = await analyzerWith(card, style(`@hx-style(for: bogus) { color: red; }`)).analyze()
+      const result = await createAnalyzer(card, createStyleFile(`@hx-style(for: bogus) { color: red; }`)).analyze()
 
       expect(result).toEqual([
         jasmine.objectContaining({ code: "HX_ANALYZER_0006", subject: "bogus", file: "/src/Card.hxs" }),
@@ -58,7 +58,7 @@ describe("Analyzer @hx-style(for:) scope validation (0006)", () => {
 
   describe("given a valid prefix then a bogus segment", () => {
     it("then reports only the bogus segment", async () => {
-      const result = await analyzerWith(card, style(`@hx-style(for: head.nope) { color: red; }`)).analyze()
+      const result = await createAnalyzer(card, createStyleFile(`@hx-style(for: head.nope) { color: red; }`)).analyze()
 
       expect(result.filter((d) => d.code === "HX_ANALYZER_0006").map((d) => d.subject)).toEqual(["nope"])
     })
@@ -66,19 +66,19 @@ describe("Analyzer @hx-style(for:) scope validation (0006)", () => {
 
   describe("given a known component type segment", () => {
     it("then accepts it (is-a safe) even without a matching child", async () => {
-      const analyzer = analyzerWith(card, style(`@hx-style(for: Widget) { color: red; }`))
+      const analyzer = createAnalyzer(card, createStyleFile(`@hx-style(for: Widget) { color: red; }`))
       analyzer.addMeta({ schemaVersion: 1, components: [{ name: "Widget", dimension: {} }] })
 
       expect(await analyzer.analyze()).toEqual([])
     })
   })
 
-  describe("controlNames() accessor", () => {
+  describe("getControlNames() accessor", () => {
     it("then exposes a component's workspace control tree", async () => {
-      const analyzer = analyzerWith(card)
+      const analyzer = createAnalyzer(card)
       await analyzer.analyze()
 
-      const controls = [...(analyzer.controlNames().get("Card") ?? [])]
+      const controls = [...(analyzer.getControlNames().get("Card") ?? [])]
 
       expect(controls).toContain("head")
       expect(controls).toContain("menu")
@@ -86,11 +86,11 @@ describe("Analyzer @hx-style(for:) scope validation (0006)", () => {
     })
 
     it("then includes controls delivered by dependency meta", async () => {
-      const analyzer = analyzerWith()
+      const analyzer = createAnalyzer()
       analyzer.addMeta({ schemaVersion: 1, components: [{ name: "Panel", dimension: {}, controls: ["body"] }] })
       await analyzer.analyze()
 
-      expect(analyzer.controlNames().get("Panel")).toEqual(["body"])
+      expect(analyzer.getControlNames().get("Panel")).toEqual(["body"])
     })
   })
 
@@ -104,20 +104,20 @@ describe("Analyzer @hx-style(for:) scope validation (0006)", () => {
     }
 
     it("then validates once its controls arrive via a dependency's meta", async () => {
-      const analyzer = analyzerWith(orphan)
+      const analyzer = createAnalyzer(orphan)
       analyzer.addMeta({ schemaVersion: 1, components: [{ name: "Orphan", dimension: {}, controls: ["whatever"] }] })
 
       expect(await analyzer.analyze()).toEqual([])
 
       const bogus = { ...orphan, source: `@hx-style(for: nope) { color: red; }` }
-      const analyzer2 = analyzerWith(bogus)
+      const analyzer2 = createAnalyzer(bogus)
       analyzer2.addMeta({ schemaVersion: 1, components: [{ name: "Orphan", dimension: {}, controls: ["whatever"] }] })
 
       expect((await analyzer2.analyze()).map((d) => d.subject)).toEqual(["nope"])
     })
 
     it("then skips scope validation without any control data (no false positive)", async () => {
-      expect(await analyzerWith(orphan).analyze()).toEqual([])
+      expect(await createAnalyzer(orphan).analyze()).toEqual([])
     })
   })
 })

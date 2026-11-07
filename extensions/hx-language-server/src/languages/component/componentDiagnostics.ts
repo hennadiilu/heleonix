@@ -8,20 +8,20 @@ import {
   getOverrideTarget,
   isBindingExpression,
   parseBindingExpression,
-  soleExpression,
+  parseSoleExpression,
 } from "@heleonix/hx-language"
 import { IXmlAttribute, IXmlScan, IXmlTag, XmlAttributeKind } from "@heleonix/hx-compiler-core"
 import { Diagnostic, DiagnosticSeverity } from "vscode-languageserver"
 import { TextDocument } from "vscode-languageserver-textdocument"
 import { DefinitionIndex } from "../../index/DefinitionIndex"
 import { makeDiagnostic } from "../../lsp/makeDiagnostic"
-import { definitionName } from "../jsonc/definitionName"
-import { headSegment } from "../../references/headSegment"
-import { inlineOverrideScopes, scopeOwnerAt } from "../../references/inlineOverrideScopes"
-import { referenceIssue } from "../../references/resolveReference"
+import { extractDefinitionName } from "../jsonc/extractDefinitionName"
+import { extractHeadSegment } from "../../references/extractHeadSegment"
+import { collectInlineOverrideScopes, findScopeOwnerAt } from "../../references/collectInlineOverrideScopes"
+import { validateReference } from "../../references/validateReference"
 import { splitComponentPrefix } from "../../references/splitComponentPrefix"
 import { COMPONENT_MESSAGES } from "./componentMessages"
-import { currentComponents } from "./currentComponents"
+import { collectCurrentComponents } from "./collectCurrentComponents"
 
 export function diagnoseComponent(
   doc: TextDocument,
@@ -31,14 +31,14 @@ export function diagnoseComponent(
 ): Diagnostic[] {
   const diagnostics: Diagnostic[] = []
   const length = doc.getText().length
-  const components = currentComponents(doc)
+  const components = collectCurrentComponents(doc)
   const openTags: string[] = []
 
   // A state binding inside an inline `<target:Component>` override reads from that
   // override's own scope, not the enclosing component (see inlineOverrideScopes).
-  const scopes = inlineOverrideScopes(scan, definitionName(doc.uri))
-  const bindingComponents = (offset: number): readonly string[] => {
-    const owner = scopeOwnerAt(offset, scopes)
+  const scopes = collectInlineOverrideScopes(scan, extractDefinitionName(doc.uri))
+  const resolveBindingComponents = (offset: number): readonly string[] => {
+    const owner = findScopeOwnerAt(offset, scopes)
 
     return owner ? [owner] : components
   }
@@ -83,7 +83,7 @@ export function diagnoseComponent(
 
       if (attr.unterminated) {
         diagnostics.push(
-          error(doc, attr.valueStart, attr.valueEnd ?? length, COMPONENT_MESSAGES.unterminatedAttributeValue),
+          createError(doc, attr.valueStart, attr.valueEnd ?? length, COMPONENT_MESSAGES.unterminatedAttributeValue),
         )
         continue
       }
@@ -94,7 +94,7 @@ export function diagnoseComponent(
           attr.value,
           attr.valueStart,
           attr.valueEnd ?? attr.valueStart,
-          bindingComponents(attr.valueStart),
+          resolveBindingComponents(attr.valueStart),
           index,
           refSeverity,
           diagnostics,
@@ -110,7 +110,7 @@ export function diagnoseComponent(
   // Static text binds as a string literal; only a text run that is one
   // `{...}` expression carries references to resolve.
   for (const node of scan.texts) {
-    const expression = soleExpression(node.value)
+    const expression = parseSoleExpression(node.value)
 
     if (expression) {
       validateBinding(
@@ -118,7 +118,7 @@ export function diagnoseComponent(
         expression.text.trim(),
         node.start + expression.start,
         node.start + expression.end,
-        bindingComponents(node.start + expression.start),
+        resolveBindingComponents(node.start + expression.start),
         index,
         refSeverity,
         diagnostics,
@@ -144,7 +144,7 @@ function validateBinding(
   }
 
   if (!isBindingExpression(raw)) {
-    out.push(error(doc, start, end, COMPONENT_MESSAGES.invalidBindingExpression(raw)))
+    out.push(createError(doc, start, end, COMPONENT_MESSAGES.invalidBindingExpression(raw)))
     return
   }
 
@@ -174,7 +174,7 @@ function validateStateValue(
   }
 
   const { prefix, path } = splitComponentPrefix(value)
-  const head = headSegment(path)
+  const head = extractHeadSegment(path)
 
   if (!head) {
     return
@@ -187,9 +187,9 @@ function validateStateValue(
     return
   }
 
-  const pool = poolOf(targets, (component) => index.incomingProperties(component))
+  const pool = collectPropertyPool(targets, (component) => index.getIncomingProperties(component))
 
-  if (pool.length === 0 || pool.some((property) => headSegment(property) === head)) {
+  if (pool.length === 0 || pool.some((property) => extractHeadSegment(property) === head)) {
     return
   }
 
@@ -220,7 +220,7 @@ function validatePropertyName(
   }
 
   const { prefix, path } = splitComponentPrefix(attrName)
-  const head = headSegment(path)
+  const head = extractHeadSegment(path)
 
   if (!head) {
     return
@@ -239,9 +239,9 @@ function validatePropertyName(
     }
   }
 
-  const pool = poolOf(targets, (component) => index.consumedProperties(component))
+  const pool = collectPropertyPool(targets, (component) => index.getConsumedProperties(component))
 
-  if (pool.some((property) => headSegment(property) === head)) {
+  if (pool.some((property) => extractHeadSegment(property) === head)) {
     return
   }
 
@@ -269,7 +269,7 @@ function validateOverrideAttribute(
   }
 
   if (attr.unterminated) {
-    out.push(error(doc, attr.valueStart, attr.valueEnd ?? length, COMPONENT_MESSAGES.unterminatedAttributeValue))
+    out.push(createError(doc, attr.valueStart, attr.valueEnd ?? length, COMPONENT_MESSAGES.unterminatedAttributeValue))
     return
   }
 
@@ -296,13 +296,13 @@ function validateInlineOverride(
 ): void {
   for (const attr of tag.attrs) {
     if (attr.name) {
-      out.push(error(doc, attr.nameStart, attr.nameEnd, COMPONENT_MESSAGES.overrideTagAttributes))
+      out.push(createError(doc, attr.nameStart, attr.nameEnd, COMPONENT_MESSAGES.overrideTagAttributes))
       break
     }
   }
 
   if (hostTag === undefined || hostTag === ROOT_TAG) {
-    out.push(error(doc, tag.nameStart, tag.nameEnd, COMPONENT_MESSAGES.overrideTagWithoutHost))
+    out.push(createError(doc, tag.nameStart, tag.nameEnd, COMPONENT_MESSAGES.overrideTagWithoutHost))
     return
   }
 
@@ -364,7 +364,7 @@ function validateOverrideValue(
   }
 
   if (!isBindingExpression(value)) {
-    out.push(error(doc, start, end, COMPONENT_MESSAGES.invalidBindingExpression(value)))
+    out.push(createError(doc, start, end, COMPONENT_MESSAGES.invalidBindingExpression(value)))
     return
   }
 
@@ -408,7 +408,10 @@ function resolveTargets(starts: readonly string[], prefix: string, index: Defini
   return targets.size === 0 ? undefined : targets
 }
 
-function poolOf(components: Iterable<string>, propertiesOf: (component: string) => readonly string[]): string[] {
+function collectPropertyPool(
+  components: Iterable<string>,
+  propertiesOf: (component: string) => readonly string[],
+): string[] {
   const pool: string[] = []
 
   for (const component of components) {
@@ -438,13 +441,13 @@ function resolveRef(
     return
   }
 
-  const message = referenceIssue(kind, ref.slice(0, split), ref.slice(split + 1), index)
+  const message = validateReference(kind, ref.slice(0, split), ref.slice(split + 1), index)
 
   if (message) {
     out.push(makeDiagnostic(doc, start, end, message, refSeverity))
   }
 }
 
-function error(doc: TextDocument, start: number, end: number, message: string): Diagnostic {
+function createError(doc: TextDocument, start: number, end: number, message: string): Diagnostic {
   return makeDiagnostic(doc, start, end, message, DiagnosticSeverity.Error)
 }

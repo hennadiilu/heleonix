@@ -4,6 +4,7 @@ import { WebStyleDriver, DomStyleSheet } from "@heleonix/hx-platform-web"
 const immediate: IScheduler = {
   scheduleCompute: (job) => void job(),
   scheduleCommit: (job) => void job(),
+  hold: () => ({ dispose: () => {} }),
 }
 
 class FakeStyle {
@@ -27,68 +28,67 @@ class FakeElement {
   public removeAttribute(): void {}
 }
 
-function component(fqName: string): Component {
+function createComponent(fqName: string): Component {
   return { fqName } as unknown as Component
 }
 
-function driverWith(roots: ReadonlyMap<Component, FakeElement> = new Map()): {
+function createDriver(roots: ReadonlyMap<Component, FakeElement> = new Map()): {
   driver: WebStyleDriver
   sheet: { textContent: string | null }
 } {
   const sheet = { textContent: null as string | null }
-  const rootsOf = (target: Component): HTMLElement[] => {
+  const findRoots = (target: Component): HTMLElement[] => {
     const root = roots.get(target)
 
     return (root ? [root] : []) as unknown as HTMLElement[]
   }
 
-  return { driver: new WebStyleDriver(new DomStyleSheet(sheet), rootsOf, immediate), sheet }
+  return { driver: new WebStyleDriver(new DomStyleSheet(sheet), findRoots, immediate), sheet }
 }
 
 describe("WebStyleDriver", () => {
-  it("then inserts each rule under its id: theme -> var(), pseudo condition -> :hover, {prop}px -> calc(var())", () => {
-    const { driver, sheet } = driverWith()
+  it("then inserts each rule under its id: {id} -> var(), pseudo condition -> :hover, {id}px -> calc(var())", () => {
+    const { driver, sheet } = createDriver()
 
-    driver.insertRule({ id: "hx-a", conditions: [], declarations: { color: "{$Colors.Roles.Primary.bg}" } })
-    driver.insertRule({ id: "hx-b", conditions: [{ pseudo: "Hover" }], declarations: { padding: "{someProp}px" } })
+    driver.insertRule({ id: "hx-a", conditions: [], declarations: { color: "{hx-bg}" } })
+    driver.insertRule({ id: "hx-b", conditions: [{ pseudo: "Hover" }], declarations: { padding: "{hx-p}px" } })
 
     expect(sheet.textContent).toBe(
-      ".hx-a { color: var(--hx-colors-roles-primary-bg); }\n" +
-        ".hx-b:hover { padding: calc(var(--hx--some-prop) * 1px); }",
+      ".hx-a { color: var(--hx-bg); }\n" + ".hx-b:hover { padding: calc(var(--hx-p) * 1px); }",
     )
   })
 
   it("then writes classes and variables through the effect onto the component's own roots only", () => {
-    const a = component("A")
-    const b = component("B")
+    const a = createComponent("A")
+    const b = createComponent("B")
     const rootA = new FakeElement()
     const rootB = new FakeElement()
-    const { driver } = driverWith(
+    const { driver } = createDriver(
       new Map([
         [a, rootA],
         [b, rootB],
       ]),
     )
-    const effect = driver.effectFor(a)
+    const effect = driver.createEffect(a)
 
     effect.addClass("hx-a")
     effect.addClass("hx-b")
-    effect.setVariable({ name: "hx--some-prop", text: false }, "5")
+    effect.setVariable({ id: "hx-p", text: false }, "5")
 
     expect([...rootA.classes]).toEqual(["hx-a", "hx-b"])
-    expect(rootA.style.props.get("--hx--some-prop")).toBe("5")
+    expect(rootA.style.props.get("--hx-p")).toBe("5")
     expect(rootB.classes.size).toBe(0)
     expect(rootB.style.props.size).toBe(0)
   })
 
   it("then removes classes, variables and the sheet rule on teardown", () => {
-    const b = component("B")
+    const b = createComponent("B")
     const root = new FakeElement()
-    const { driver, sheet } = driverWith(new Map([[b, root]]))
-    const effect = driver.effectFor(b)
-    const variable = { name: "hx--p", text: false }
+    const { driver, sheet } = createDriver(new Map([[b, root]]))
+    const effect = driver.createEffect(b)
+    const variable = { id: "hx-p", text: false }
 
-    driver.insertRule({ id: "hx-a", conditions: [], declarations: { width: "{p}px" } })
+    driver.insertRule({ id: "hx-a", conditions: [], declarations: { width: "{hx-p}px" } })
     effect.addClass("hx-a")
     effect.setVariable(variable, "1")
 
@@ -97,17 +97,38 @@ describe("WebStyleDriver", () => {
     driver.remove("hx-a")
 
     expect(root.classes.size).toBe(0)
-    expect(root.style.props.has("--hx--p")).toBeFalse()
+    expect(root.style.props.has("--hx-p")).toBeFalse()
     expect(sheet.textContent).toBe("")
   })
 
+  it("then writes the sheet in the commit phase, in order with class changes, so a rule re-inserted before the flush survives it", () => {
+    const commits: (() => unknown)[] = []
+    const sheet = { textContent: null as string | null }
+    const driver = new WebStyleDriver(new DomStyleSheet(sheet), () => [], {
+      ...immediate,
+      scheduleCommit: (job) => void commits.push(job),
+    })
+
+    driver.insertRule({ id: "hx-a", conditions: [], declarations: { color: "red" } })
+    driver.remove("hx-a")
+    driver.insertRule({ id: "hx-a", conditions: [], declarations: { color: "red" } })
+
+    expect(sheet.textContent).toBeNull()
+
+    for (const job of commits) {
+      job()
+    }
+
+    expect(sheet.textContent).toBe(".hx-a { color: red; }")
+  })
+
   it("then inserts a keyframe under its id and removes it the same way", () => {
-    const { driver, sheet } = driverWith()
+    const { driver, sheet } = createDriver()
 
-    driver.insertKeyframes("hx-Button-pulse-1", { "50%": { transform: "scale(1.1)" } })
-    expect(sheet.textContent).toBe("@keyframes hx-Button-pulse-1 { 50% { transform: scale(1.1); } }")
+    driver.insertKeyframes("hx-k1", { "50%": { transform: "scale(1.1)" } })
+    expect(sheet.textContent).toBe("@keyframes hx-k1 { 50% { transform: scale(1.1); } }")
 
-    driver.remove("hx-Button-pulse-1")
+    driver.remove("hx-k1")
     expect(sheet.textContent).toBe("")
   })
 })

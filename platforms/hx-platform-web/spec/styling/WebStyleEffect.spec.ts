@@ -4,6 +4,7 @@ import { WebStyleEffect } from "@heleonix/hx-platform-web"
 const immediate: IScheduler = {
   scheduleCompute: (job) => void job(),
   scheduleCommit: (job) => void job(),
+  hold: () => ({ dispose: () => {} }),
 }
 
 class FakeStyle {
@@ -37,17 +38,17 @@ class FakeElement {
 }
 
 describe("WebStyleEffect", () => {
-  it("then sets/removes a variable under its custom property name on every root", () => {
+  it("then sets/removes a variable under the custom property its id names on every root", () => {
     const a = new FakeElement()
     const b = new FakeElement()
     const effect = new WebStyleEffect([a, b] as unknown as HTMLElement[], immediate)
 
-    effect.setVariable({ name: "hx--some-prop", text: false }, "5px")
-    expect(a.style.props.get("--hx--some-prop")).toBe("5px")
-    expect(b.style.props.get("--hx--some-prop")).toBe("5px")
+    effect.setVariable({ id: "hx-p", text: false }, "5px")
+    expect(a.style.props.get("--hx-p")).toBe("5px")
+    expect(b.style.props.get("--hx-p")).toBe("5px")
 
-    effect.removeVariable({ name: "hx--some-prop", text: false })
-    expect(a.style.props.has("--hx--some-prop")).toBeFalse()
+    effect.removeVariable({ id: "hx-p", text: false })
+    expect(a.style.props.has("--hx-p")).toBeFalse()
   })
 
   it("then adds and removes a rule's class on every root", () => {

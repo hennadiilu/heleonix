@@ -22,20 +22,24 @@ export class CompiledAssets {
 
   private readonly headers = new Map<string, ICached<IComponentHeader | undefined>>()
 
-  public definition(asset: IAssetFile): Promise<unknown> {
-    return cached(this.definitions, asset, (source) => compileAsset(asset.ext, source, asset.dimension, asset.name))
+  public compileDefinition(asset: IAssetFile): Promise<unknown> {
+    return compileCached(this.definitions, asset, (source) =>
+      compileAsset(asset.ext, source, asset.dimension, asset.name),
+    )
   }
 
-  public docs(asset: IAssetFile): IDocsEntry | undefined {
-    return cached(this.docsEntries, asset, (source) => compileAssetDocs(asset.ext, source, asset.dimension, asset.name))
+  public compileDocs(asset: IAssetFile): IDocsEntry | undefined {
+    return compileCached(this.docsEntries, asset, (source) =>
+      compileAssetDocs(asset.ext, source, asset.dimension, asset.name),
+    )
   }
 
-  public header(asset: IAssetFile): IComponentHeader | undefined {
-    return cached(this.headers, asset, (source) => compileAssetHeader(asset.ext, source))
+  public compileHeader(asset: IAssetFile): IComponentHeader | undefined {
+    return compileCached(this.headers, asset, (source) => compileAssetHeader(asset.ext, source))
   }
 }
 
-function cached<T>(cache: Map<string, ICached<T>>, asset: IAssetFile, compile: (source: string) => T): T {
+function compileCached<T>(cache: Map<string, ICached<T>>, asset: IAssetFile, compile: (source: string) => T): T {
   const mtimeMs = fs.statSync(asset.absPath).mtimeMs
   const hit = cache.get(asset.absPath)
 

@@ -46,12 +46,12 @@ export class NodeTypeProjects {
    * A `tsconfig`'s project and the projects it references, transitively - outermost first. A solution-style config
    * (references only) contributes just its references; a project whose files are all excluded, nothing.
    */
-  public hostsOf(configPath: string): ITypeProgramHost[] {
+  public collectHosts(configPath: string): ITypeProgramHost[] {
     const hosts: ITypeProgramHost[] = []
     const visited = new Set<string>()
 
     const visit = (current: string): void => {
-      const key = realPath(current)
+      const key = resolveRealPath(current)
 
       if (visited.has(key)) {
         return
@@ -59,7 +59,7 @@ export class NodeTypeProjects {
 
       visited.add(key)
 
-      const entry = this.entryOf(key)
+      const entry = this.loadEntry(key)
 
       if (entry.host) {
         hosts.push(entry.host)
@@ -76,11 +76,11 @@ export class NodeTypeProjects {
   }
 
   /** The project of a directory no pattern names: its nearest `tsconfig.json` above, else default options there. */
-  public fallbackOf(dir: string): ITypeProgramHost[] {
+  public findFallbackHosts(dir: string): ITypeProgramHost[] {
     const configPath = ts.findConfigFile(dir, (file) => ts.sys.fileExists(file), CONFIG_FILE)
 
     if (configPath) {
-      return this.hostsOf(configPath)
+      return this.collectHosts(configPath)
     }
 
     const key = path.resolve(dir)
@@ -94,7 +94,7 @@ export class NodeTypeProjects {
     return [host]
   }
 
-  private entryOf(configPath: string): IProjectEntry {
+  private loadEntry(configPath: string): IProjectEntry {
     let entry = this.entries.get(configPath)
 
     if (entry) {
@@ -140,7 +140,7 @@ function createHost(options: ts.CompilerOptions, rootFiles: readonly string[], p
   return {
     options: programOptions,
     rootFiles,
-    host: withSourceFileCache(ts.createCompilerHost(programOptions, true)),
+    host: createCachingHost(ts.createCompilerHost(programOptions, true)),
     projectDir: path.resolve(projectDir),
   }
 }
@@ -151,7 +151,7 @@ function isWithin(parent: string, child: string): boolean {
   return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)
 }
 
-function realPath(target: string): string {
+function resolveRealPath(target: string): string {
   try {
     return fs.realpathSync.native(target)
   } catch {
@@ -159,7 +159,7 @@ function realPath(target: string): string {
   }
 }
 
-function withSourceFileCache(base: ts.CompilerHost): ts.CompilerHost {
+function createCachingHost(base: ts.CompilerHost): ts.CompilerHost {
   const cache = new Map<string, { mtimeMs: number; file: ts.SourceFile | undefined }>()
   const getSourceFile = base.getSourceFile.bind(base)
 

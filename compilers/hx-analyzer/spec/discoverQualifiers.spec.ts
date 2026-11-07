@@ -57,7 +57,7 @@ describe("TypeResolver.discover (style qualifiers)", () => {
       const resolver = new TypeResolver(createNodeTypeProgramHosts([root]))
       resolver.discover()
 
-      const found = new Map(resolver.qualifiers().map((q) => [q.className, q]))
+      const found = new Map(resolver.getQualifiers().map((q) => [q.className, q]))
 
       const iff = found.get("IfQualifier")!
       expect(iff.name).toBe("If")
@@ -83,7 +83,7 @@ describe("TypeResolver.discover (style qualifiers)", () => {
       const resolver = new TypeResolver(createNodeTypeProgramHosts([root]))
       resolver.discover()
 
-      const found = new Map(resolver.qualifiers().map((q) => [q.className, q]))
+      const found = new Map(resolver.getQualifiers().map((q) => [q.className, q]))
 
       expect(found.get("Weird")!.hasHxName).toBeFalse()
       expect(found.has("StyleQualifier")).toBeFalse()
@@ -109,7 +109,7 @@ describe("Analyzer.qualifiers (meta delivery)", () => {
 
     await analyzer.analyze()
 
-    const qualifiers = analyzer.qualifiers()
+    const qualifiers = analyzer.getQualifiers()
     expect(qualifiers.map((q) => q.name)).toEqual(["If"])
     expect(qualifiers[0].args[0].refKind).toBe("property")
   })

@@ -37,7 +37,7 @@ export class SandboxApplication extends Application {
   }
 
   public override async start(): Promise<void> {
-    this.dimensions.update({ env: "dev", customer: "customer1", culture: "en-US" })
+    await this.dimensions.update({ env: "dev", customer: "customer1", culture: "en-US" })
 
     await super.start()
   }

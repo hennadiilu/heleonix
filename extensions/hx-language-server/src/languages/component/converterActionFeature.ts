@@ -1,5 +1,5 @@
 import { pathToFileURL } from "node:url"
-import { ACTION_ATTRIBUTE, CONVERTER_PIPE, soleExpression } from "@heleonix/hx-language"
+import { ACTION_ATTRIBUTE, CONVERTER_PIPE, parseSoleExpression } from "@heleonix/hx-language"
 import type { IMemberType, IConverterActionInfo } from "@heleonix/hx-analyzer"
 import type { IXmlScan } from "@heleonix/hx-compiler-core"
 import { CompletionItem, CompletionItemKind, Hover, Location, MarkupKind, Range, TextEdit } from "vscode-languageserver"
@@ -17,7 +17,7 @@ export function completeConverterAction(
   converters: readonly IConverterActionInfo[],
   actions: readonly IConverterActionInfo[],
 ): CompletionItem[] | undefined {
-  const found = contextAt(doc.getText(), offset, scan)
+  const found = findContextAt(doc.getText(), offset, scan)
 
   if (!found) {
     return undefined
@@ -25,19 +25,19 @@ export function completeConverterAction(
 
   const context = found.context
   const text = doc.getText()
-  const range = { start: doc.positionAt(wordStart(text, offset)), end: doc.positionAt(offset) }
+  const range = { start: doc.positionAt(findWordStart(text, offset)), end: doc.positionAt(offset) }
 
   if (context.kind === "action") {
-    return actions.map((info) => nameItem(info, range))
+    return actions.map((info) => createNameItem(info, range))
   }
 
   if (context.kind === "converter") {
-    return converters.map((info) => nameItem(info, range))
+    return converters.map((info) => createNameItem(info, range))
   }
 
   const converter = converters.find((info) => info.name === context.converter)
 
-  return converter?.params.map((param) => item(param.name, CompletionItemKind.Field, range, param.docs)) ?? []
+  return converter?.params.map((param) => createItem(param.name, CompletionItemKind.Field, range, param.docs)) ?? []
 }
 
 export function hoverConverterAction(
@@ -47,14 +47,14 @@ export function hoverConverterAction(
   converters: readonly IConverterActionInfo[],
   actions: readonly IConverterActionInfo[],
 ): Hover | null {
-  const info = registryAt(doc, offset, scan, converters, actions)
+  const info = findConverterActionAt(doc, offset, scan, converters, actions)
 
   if (!info) {
     return null
   }
 
   const kind = info.pool === "converter" ? "converter" : "action"
-  const lines = [`\`\`\`ts\n${signature(info.entry)}\n\`\`\``, `*${kind}*`]
+  const lines = [`\`\`\`ts\n${formatSignature(info.entry)}\n\`\`\``, `*${kind}*`]
 
   if (info.entry.docs) {
     lines.push(info.entry.docs)
@@ -63,14 +63,14 @@ export function hoverConverterAction(
   return { contents: { kind: MarkupKind.Markdown, value: lines.join("\n\n") } }
 }
 
-export function definitionConverterAction(
+export function findConverterActionDefinition(
   doc: TextDocument,
   offset: number,
   scan: IXmlScan,
   converters: readonly IConverterActionInfo[],
   actions: readonly IConverterActionInfo[],
 ): Location | null {
-  const info = registryAt(doc, offset, scan, converters, actions)
+  const info = findConverterActionAt(doc, offset, scan, converters, actions)
 
   if (!info?.entry.file || info.entry.line === undefined || info.entry.character === undefined) {
     return null
@@ -81,31 +81,31 @@ export function definitionConverterAction(
   return { uri: pathToFileURL(info.entry.file).toString(), range: { start: position, end: position } }
 }
 
-function registryAt(
+function findConverterActionAt(
   doc: TextDocument,
   offset: number,
   scan: IXmlScan,
   converters: readonly IConverterActionInfo[],
   actions: readonly IConverterActionInfo[],
 ): { entry: IConverterActionInfo; pool: "converter" | "action" } | undefined {
-  const found = contextAt(doc.getText(), offset, scan)
+  const found = findContextAt(doc.getText(), offset, scan)
 
   if (!found || found.context.kind === "converter-arg") {
     return undefined
   }
 
-  const word = wordAround(doc.getText(), offset)
+  const word = readWordAround(doc.getText(), offset)
   const pool = found.context.kind === "action" ? actions : converters
   const entry = pool.find((info) => info.name === word)
 
   return entry ? { entry, pool: found.context.kind } : undefined
 }
 
-function nameItem(info: IConverterActionInfo, range: Range): CompletionItem {
-  return item(info.name, CompletionItemKind.Function, range, info.docs ?? signature(info))
+function createNameItem(info: IConverterActionInfo, range: Range): CompletionItem {
+  return createItem(info.name, CompletionItemKind.Function, range, info.docs ?? formatSignature(info))
 }
 
-function item(label: string, kind: CompletionItemKind, range: Range, documentation?: string): CompletionItem {
+function createItem(label: string, kind: CompletionItemKind, range: Range, documentation?: string): CompletionItem {
   const result: CompletionItem = { label, kind, filterText: label, textEdit: TextEdit.replace(range, label) }
 
   if (documentation) {
@@ -115,18 +115,18 @@ function item(label: string, kind: CompletionItemKind, range: Range, documentati
   return result
 }
 
-function signature(info: IConverterActionInfo): string {
-  const params = info.params.map((param) => `${param.name}${param.optional ? "?" : ""}: ${paramKind(param)}`)
+function formatSignature(info: IConverterActionInfo): string {
+  const params = info.params.map((param) => `${param.name}${param.optional ? "?" : ""}: ${formatParamKind(param)}`)
 
   return `${info.name}(${params.join(", ")})`
 }
 
-function paramKind(param: IMemberType): string {
+function formatParamKind(param: IMemberType): string {
   return param.kind === "enum" ? (param.enumValues ?? []).map((value) => `'${value}'`).join(" | ") : param.kind
 }
 
-function contextAt(text: string, offset: number, scan: IXmlScan): { context: Context } | undefined {
-  const region = regionAt(text, offset, scan)
+function findContextAt(text: string, offset: number, scan: IXmlScan): { context: Context } | undefined {
+  const region = findRegionAt(text, offset, scan)
 
   if (!region) {
     return undefined
@@ -137,7 +137,7 @@ function contextAt(text: string, offset: number, scan: IXmlScan): { context: Con
   }
 
   const rel = offset - region.start
-  const segment = segmentAt(region.text, rel)
+  const segment = findSegmentAt(region.text, rel)
 
   // Segment 0 is the binding source, not a converter.
   if (segment.index === 0) {
@@ -154,7 +154,7 @@ function contextAt(text: string, offset: number, scan: IXmlScan): { context: Con
   return { context: { kind: "converter" } }
 }
 
-function regionAt(
+function findRegionAt(
   text: string,
   offset: number,
   scan: IXmlScan,
@@ -191,7 +191,7 @@ function regionAt(
 
   for (const run of scan.texts) {
     if (offset >= run.start && offset <= run.end) {
-      const expression = soleExpression(run.value)
+      const expression = parseSoleExpression(run.value)
 
       if (!expression) {
         return undefined
@@ -206,7 +206,7 @@ function regionAt(
   return undefined
 }
 
-function segmentAt(text: string, rel: number): { index: number; start: number; text: string } {
+function findSegmentAt(text: string, rel: number): { index: number; start: number; text: string } {
   const bounds = [0]
   let depth = 0
   let quote = ""
@@ -241,7 +241,7 @@ function segmentAt(text: string, rel: number): { index: number; start: number; t
   return { index: 0, start: 0, text }
 }
 
-function wordStart(text: string, offset: number): number {
+function findWordStart(text: string, offset: number): number {
   let i = offset
 
   while (i > 0 && IDENT.test(text.charAt(i - 1))) {
@@ -251,12 +251,12 @@ function wordStart(text: string, offset: number): number {
   return i
 }
 
-function wordAround(text: string, offset: number): string {
+function readWordAround(text: string, offset: number): string {
   let end = offset
 
   while (end < text.length && IDENT.test(text.charAt(end))) {
     end += 1
   }
 
-  return text.slice(wordStart(text, offset), end)
+  return text.slice(findWordStart(text, offset), end)
 }

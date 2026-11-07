@@ -22,11 +22,11 @@ export class SsrStyleDriver implements IStyleDriver {
     this.sheet.remove(id)
   }
 
-  public effectFor(component: Component): IStyleEffect {
-    return new SsrStyleEffect(this.stateFor(component))
+  public createEffect(component: Component): IStyleEffect {
+    return new SsrStyleEffect(this.getState(component))
   }
 
-  public stateFor(component: Component): SsrElementState {
+  public getState(component: Component): SsrElementState {
     let state = this.states.get(component)
 
     if (!state) {
@@ -37,7 +37,7 @@ export class SsrStyleDriver implements IStyleDriver {
     return state
   }
 
-  public css(): string {
-    return this.sheet.css()
+  public renderCss(): string {
+    return this.sheet.renderCss()
   }
 }

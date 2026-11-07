@@ -1,30 +1,25 @@
-import type { Kind } from "@heleonix/hx-language"
-import { THEME_DEFINITION_NAME } from "@heleonix/hx-language"
 import { IAssetFile } from "./IAssetFile"
 import { IGenerateDefinitionSourceOptions } from "./IGenerateDefinitionSourceOptions"
 import { encodeAssetMeta } from "./encodeAssetMeta"
 
 export function generateDefinitionSource(
-  kind: Kind,
   className: string,
   files: readonly IAssetFile[],
   options: IGenerateDefinitionSourceOptions = {},
 ): string {
-  const request = options.request ?? defaultRequest
+  const request = options.request ?? formatDefaultRequest
 
   // Group definitions by name at build time so the generated module is a plain,
-  // static lookup table - no runtime accumulation helper needed. The theme is
-  // resolved as a whole rather than by name, so all its partials share one group.
+  // static lookup table - no runtime accumulation helper needed.
   const groups = new Map<string, number[]>()
 
   files.forEach((file, index) => {
-    const name = kind === "theme" ? THEME_DEFINITION_NAME : file.name
-    const indexes = groups.get(name)
+    const indexes = groups.get(file.name)
 
     if (indexes) {
       indexes.push(index)
     } else {
-      groups.set(name, [index])
+      groups.set(file.name, [index])
     }
   })
 
@@ -112,7 +107,7 @@ export class ${className} extends DefinitionSource {
 `
 }
 
-function defaultRequest(file: IAssetFile): string {
+function formatDefaultRequest(file: IAssetFile): string {
   return toPosix(file.absPath) + encodeAssetMeta({ name: file.name, dimension: file.dimension, ext: file.ext })
 }
 

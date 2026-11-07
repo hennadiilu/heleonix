@@ -39,22 +39,22 @@ describe("DefinitionRegistry scoped by package", () => {
     fs.rmSync(root, { recursive: true, force: true })
   })
 
-  const indexOf = (dir: string) => registry.getIndex(graph.scopeOf(path.join(root, dir, "src", "Any.hxm")))
+  const getIndex = (dir: string) => registry.getIndex(graph.getScope(path.join(root, dir, "src", "Any.hxm")))
 
   it("then shows a package the definitions of itself and its dependencies only", () => {
-    expect(indexOf("apps/web").names("dictionary")).toEqual(["Buttons", "Labels"])
-    expect(indexOf("apps/web").componentTags()).toEqual(["Badge", "Page"])
-    expect(indexOf("packages/ui").names("dictionary")).toEqual(["Labels"])
-    expect(indexOf("apps/admin").names("dictionary")).toEqual(["Audit"])
+    expect(getIndex("apps/web").getNames("dictionary")).toEqual(["Buttons", "Labels"])
+    expect(getIndex("apps/web").getComponentTags()).toEqual(["Badge", "Page"])
+    expect(getIndex("packages/ui").getNames("dictionary")).toEqual(["Labels"])
+    expect(getIndex("apps/admin").getNames("dictionary")).toEqual(["Audit"])
   })
 
   it("then answers usage across the workspace, where a library's users live", () => {
-    expect(indexOf("packages/ui").isEntryUsed("dictionary", "Labels", "title")).toBeTrue()
-    expect(indexOf("packages/ui").entryReferrers("dictionary", "Labels", "title")).toEqual(["Page"])
+    expect(getIndex("packages/ui").isEntryUsed("dictionary", "Labels", "title")).toBeTrue()
+    expect(getIndex("packages/ui").getEntryReferrers("dictionary", "Labels", "title")).toEqual(["Page"])
   })
 
   it("then shows the whole workspace from a file no package holds", () => {
-    expect(registry.getIndex(graph.scopeOf(path.join(root, "Notes.hxd"))).names("dictionary")).toEqual([
+    expect(registry.getIndex(graph.getScope(path.join(root, "Notes.hxd"))).getNames("dictionary")).toEqual([
       "Audit",
       "Buttons",
       "Labels",

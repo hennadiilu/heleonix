@@ -12,9 +12,9 @@ describe("ThemeCompiler", () => {
 Spacing { xs: 4px; sm: 8px; md: 12px; }`
 
     it("then builds groups nesting groups and leaf tokens", async () => {
-      const { groups } = await compiler.compile(source, {}, { name: "Primitives" })
+      const { tokens } = await compiler.compile(source, {}, { name: "Primitives" })
 
-      expect(groups).toEqual({
+      expect(tokens).toEqual({
         Palette: {
           Neutral: { t0: "#ffffff", t100: "#09090b" },
           Blue: { t60: "#0f62fe" },
@@ -33,9 +33,9 @@ Spacing { xs: 4px; sm: 8px; md: 12px; }`
 }`
 
     it("then keeps {$...} aliases and light-dark() values verbatim", async () => {
-      const { groups } = await compiler.compile(source, {}, { name: "Semantic" })
+      const { tokens } = await compiler.compile(source, {}, { name: "Semantic" })
 
-      expect(groups).toEqual({
+      expect(tokens).toEqual({
         Colors: {
           Bg: {
             canvas: "light-dark({$Palette.Neutral.t10}, {$Palette.Neutral.t100})",
@@ -54,16 +54,34 @@ Spacing { xs: 4px; sm: 8px; md: 12px; }`
   font-weight: 400 700;
 }`
 
-    it("then collects it beside the groups as a descriptor map", async () => {
+    it("then collects it beside the tokens as a descriptor map keyed by the face's identity", async () => {
       const definition = await compiler.compile(source, {}, { name: "Primitives" })
 
-      expect(definition.groups).toEqual({ FontFamilies: { sans: '"Inter", system-ui' } })
-      expect(definition.fontFaces).toEqual([
-        {
+      expect(definition.tokens).toEqual({ FontFamilies: { sans: '"Inter", system-ui' } })
+      expect(definition.fontFaces).toEqual({
+        "font-family: inter; font-weight: 400 700": {
           "font-family": '"Inter"',
           src: 'url("/fonts/Inter.woff2") format("woff2")',
           "font-weight": "400 700",
         },
+      })
+    })
+
+    it("then keeps faces of one family apart when their weight, style or unicode-range differ", async () => {
+      const definition = await compiler.compile(
+        `@font-face { font-family: Inter; font-weight: 400; src: url(/inter-latin.woff2); unicode-range: U+0000-00FF; }
+@font-face { font-family: Inter; font-weight: 400; src: url(/inter-cyrillic.woff2); unicode-range: U+0400-04FF; }
+@font-face { font-family: Inter; font-weight: 400; font-style: italic; src: url(/inter-italic.woff2); }
+@font-face { font-family: Inter; font-weight: 700; src: url(/inter-bold.woff2); }`,
+        {},
+        {},
+      )
+
+      expect(Object.keys(definition.fontFaces ?? {})).toEqual([
+        "font-family: inter; font-weight: 400; unicode-range: u+0000-00ff",
+        "font-family: inter; font-weight: 400; unicode-range: u+0400-04ff",
+        "font-family: inter; font-weight: 400; font-style: italic",
+        "font-family: inter; font-weight: 700",
       ])
     })
   })
@@ -100,9 +118,9 @@ Spacing { xs: 4px; sm: 8px; md: 12px; }`
 
   describe("given same-named sibling groups in one file", () => {
     it("then merges them as long as leaves stay disjoint", async () => {
-      const { groups } = await compiler.compile("Colors { Bg { a: 1; } }\nColors { Text { b: 2; } }", {}, {})
+      const { tokens } = await compiler.compile("Colors { Bg { a: 1; } }\nColors { Text { b: 2; } }", {}, {})
 
-      expect(groups).toEqual({ Colors: { Bg: { a: "1" }, Text: { b: "2" } } })
+      expect(tokens).toEqual({ Colors: { Bg: { a: "1" }, Text: { b: "2" } } })
     })
   })
 
@@ -123,7 +141,18 @@ Spacing { xs: 4px; sm: 8px; md: 12px; }`
     it("then a duplicate @keyframes name is an error", async () => {
       await expectAsync(
         compiler.compile("@keyframes pulse { from { x: 1; } }\n@keyframes pulse { to { x: 2; } }", {}, {}),
-      ).toBeRejectedWithError(/Duplicate theme '@keyframes' artifact named 'pulse'/)
+      ).toBeRejectedWithError(/Duplicate theme '@keyframes' artifact 'pulse'/)
+    })
+
+    it("then a second @font-face with the same identity is an error, whatever its case, quotes or spacing", async () => {
+      await expectAsync(
+        compiler.compile(
+          `@font-face { font-family: "Inter"; font-weight: 400; src: url(/a.woff2); }
+@font-face { font-family: inter; font-weight:  400 ; src: url(/b.woff2); }`,
+          {},
+          {},
+        ),
+      ).toBeRejectedWithError(/Duplicate theme '@font-face' artifact 'font-family: inter; font-weight: 400'/)
     })
   })
 
@@ -148,6 +177,31 @@ Palette { Blue { t60: #ff0000; } }`
     })
   })
 
+  describe("given base frontmatter", () => {
+    it("then reads the name of the theme it is built on", async () => {
+      const definition = await compiler.compile("---\nbase: Ocean\n---\nBrand { accent: red; }", {}, { name: "Shop" })
+
+      expect(definition.base).toBe("Ocean")
+    })
+
+    it("then accepts a file of frontmatter alone, which only picks the base for its dimension", async () => {
+      const definition = await compiler.compile("---\nbase: Slate\n---\n", { palette: "slate" }, { name: "Shop" })
+
+      expect(definition.base).toBe("Slate")
+      expect(definition.tokens).toEqual({})
+    })
+
+    it("then still rejects a file with neither frontmatter entries nor a body", async () => {
+      await expectAsync(compiler.compile("---\n---\n", {}, { name: "Shop" })).toBeRejected()
+    })
+
+    it("then leaves a theme without one unbased", async () => {
+      const definition = await compiler.compile("Brand { accent: red; }", {}, { name: "Shop" })
+
+      expect("base" in definition).toBeFalse()
+    })
+  })
+
   describe("given a base partial and a brand overlay", () => {
     it("then Merger.mergeDeeply overlays only the overridden leaves", async () => {
       const base = await compiler.compile(
@@ -161,8 +215,32 @@ Palette { Blue { t60: #ff0000; } }`
         { name: "Brand" },
       )
 
-      expect(Merger.mergeDeeply(base.groups, overlay.groups)).toEqual({
+      expect(Merger.mergeDeeply(base.tokens, overlay.tokens)).toEqual({
         Palette: { Blue: { t60: "#7c3aed", t70: "#0043ce" } },
+      })
+    })
+
+    it("then Merger.mergeDeeply retunes a font face per descriptor and adds a face of another identity", async () => {
+      const base = await compiler.compile(
+        '@font-face { font-family: "Inter"; src: url(/inter.woff2); font-weight: 400 700; }',
+        {},
+        { name: "Primitives" },
+      )
+      const overlay = await compiler.compile(
+        `@font-face { font-family: Inter; font-weight: 400 700; font-display: swap; }
+@font-face { font-family: Brand; src: url(/brand.woff2); }`,
+        { customer: "customer2" },
+        { name: "Brand" },
+      )
+
+      expect(Merger.mergeDeeply(base.fontFaces, overlay.fontFaces)).toEqual({
+        "font-family: inter; font-weight: 400 700": {
+          "font-family": "Inter",
+          src: "url(/inter.woff2)",
+          "font-weight": "400 700",
+          "font-display": "swap",
+        },
+        "font-family: brand": { "font-family": "Brand", src: "url(/brand.woff2)" },
       })
     })
   })

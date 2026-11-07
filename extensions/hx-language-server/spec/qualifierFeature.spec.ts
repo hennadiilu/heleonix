@@ -35,14 +35,14 @@ const components: IComponentInfo[] = [
 
 const controlNames = new Map<string, readonly string[]>([["Card", ["header", "menu", "item"]]])
 
-function at(text: string): { doc: TextDocument; offset: number } {
+function parseCursor(text: string): { doc: TextDocument; offset: number } {
   const offset = text.indexOf("|")
 
   return { doc: TextDocument.create("file:///Card.hxs", "hxs", 1, text.replace("|", "")), offset }
 }
 
 function complete(text: string) {
-  const { doc, offset } = at(text)
+  const { doc, offset } = parseCursor(text)
 
   return completeQualifier(doc, offset, qualifiers, components, "Card", controlNames)
 }
@@ -77,7 +77,7 @@ describe("completeQualifier", () => {
   })
 
   it("then replaces the partial member name being typed", () => {
-    const { doc, offset } = at("@hx-if(value: {isS|")
+    const { doc, offset } = parseCursor("@hx-if(value: {isS|")
     const items = completeQualifier(doc, offset, qualifiers, components, "Card", controlNames)!
     const saving = items.find((i) => i.label === "isSaving")!
 
@@ -103,8 +103,8 @@ describe("completeQualifier", () => {
   })
 })
 
-function hoverValue(text: string, defs = qualifiers): string | null {
-  const { doc, offset } = at(text)
+function getHoverValue(text: string, defs = qualifiers): string | null {
+  const { doc, offset } = parseCursor(text)
   const hover = hoverQualifier(doc, offset, defs)
 
   return hover ? (hover.contents as MarkupContent).value : null
@@ -112,11 +112,11 @@ function hoverValue(text: string, defs = qualifiers): string | null {
 
 describe("hoverQualifier", () => {
   it("then shows the qualifier signature with branded ref types and enum unions", () => {
-    expect(hoverValue("@hx-i|f(value: {x})")).toContain("@hx-if(value: PropertyRef, is?: 'primary' | 'danger')")
+    expect(getHoverValue("@hx-i|f(value: {x})")).toContain("@hx-if(value: PropertyRef, is?: 'primary' | 'danger')")
   })
 
   it("then renders an EventRef argument type", () => {
-    expect(hoverValue("@hx-on-|raising(event: {x})")).toContain("@hx-on-raising(event: EventRef)")
+    expect(getHoverValue("@hx-on-|raising(event: {x})")).toContain("@hx-on-raising(event: EventRef)")
   })
 
   it("then appends documentation for documented arguments", () => {
@@ -127,14 +127,14 @@ describe("hoverQualifier", () => {
       },
     ] as typeof qualifiers
 
-    expect(hoverValue("@hx-st|yle(for: head)", documented)).toContain("`for` — target path")
+    expect(getHoverValue("@hx-st|yle(for: head)", documented)).toContain("`for` — target path")
   })
 
   it("then returns null when the cursor is not on an `@hx-` token", () => {
-    expect(hoverValue("color: re|d")).toBeNull()
+    expect(getHoverValue("color: re|d")).toBeNull()
   })
 
   it("then returns null when the cursor is inside the argument list, not on the name", () => {
-    expect(hoverValue("@hx-if(val|ue: {x})")).toBeNull()
+    expect(getHoverValue("@hx-if(val|ue: {x})")).toBeNull()
   })
 })

@@ -11,12 +11,12 @@ import { CompletionItem, Diagnostic, Hover, Position } from "vscode-languageserv
 import { TextDocument } from "vscode-languageserver-textdocument"
 import { ILanguageContext } from "../ILanguageContext"
 import { ILanguageService } from "../ILanguageService"
-import { referenceCompletion } from "../../references/referenceCompletion"
+import { completeEntryReference } from "../../references/completeEntryReference"
 import { diagnoseDataEnvelope } from "../jsonc/diagnoseDataEnvelope"
 import { diagnoseUnusedEntries } from "../jsonc/diagnoseUnusedEntries"
-import { entryKeyCompletion } from "../jsonc/entryKeyCompletion"
-import { entryKeyHover } from "../jsonc/entryKeyHover"
-import { frontmatterCompletion } from "../jsonc/frontmatterCompletion"
+import { completeEntryKey } from "../jsonc/completeEntryKey"
+import { hoverEntryKey } from "../jsonc/hoverEntryKey"
+import { completeFrontmatter } from "../jsonc/completeFrontmatter"
 
 export class ConfigLanguageService implements ILanguageService {
   public readonly kind: Kind = "config"
@@ -30,7 +30,7 @@ export class ConfigLanguageService implements ILanguageService {
     COMPONENT_PROPERTY_SEPARATOR,
   ]
 
-  public diagnostics(doc: TextDocument, context: ILanguageContext): Diagnostic[] {
+  public diagnose(doc: TextDocument, context: ILanguageContext): Diagnostic[] {
     const envelope = diagnoseDataEnvelope(doc)
 
     if (envelope.parseOk && envelope.body !== undefined) {
@@ -50,21 +50,21 @@ export class ConfigLanguageService implements ILanguageService {
     return envelope.diagnostics
   }
 
-  public completion(doc: TextDocument, position: Position, context: ILanguageContext): CompletionItem[] {
+  public complete(doc: TextDocument, position: Position, context: ILanguageContext): CompletionItem[] {
     const offset = doc.offsetAt(position)
     const text = doc.getText()
     const before = text.slice(0, offset)
     const line = before.slice(before.lastIndexOf("\n") + 1)
 
     return (
-      frontmatterCompletion(doc, offset, text, line) ??
-      referenceCompletion(doc, offset, line, context.index) ??
-      entryKeyCompletion(doc, position, "config", context.index) ??
+      completeFrontmatter(doc, offset, text, line) ??
+      completeEntryReference(doc, offset, line, context.index) ??
+      completeEntryKey(doc, position, "config", context.index) ??
       []
     )
   }
 
   public hover(doc: TextDocument, position: Position, context: ILanguageContext): Hover | null {
-    return entryKeyHover(doc, position, "config", context.index)
+    return hoverEntryKey(doc, position, "config", context.index)
   }
 }

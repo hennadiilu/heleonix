@@ -18,7 +18,8 @@ Language support for Heleonix source files:
   (a style's usages also count toward the unused-entry check) and for theme
   tokens and the groups `@hx-apply` expands; diagnostics for unknown references.
 - **`*.hxt`** themes — token groups with highlighting, `{$…}` alias completion,
-  hover, go-to-definition and find-references across styles and other partials.
+  hover, go-to-definition and find-references across styles and other themes;
+  diagnostics for aliases and bases checked against each theme's own base chain.
 
 Highlighting follows the **active color theme** via TextMate scopes plus standard
 LSP semantic token types — nothing is hard-coded.

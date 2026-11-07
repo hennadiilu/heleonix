@@ -1,3 +1,4 @@
+import { Errors, HeleonixError } from "@heleonix/hx-core"
 import { LazyStyleElement } from "./LazyStyleElement"
 import type { StyleSheetElement } from "./StyleSheetElement"
 
@@ -6,25 +7,14 @@ export class WebAppHost {
 
   private readonly elements: HTMLStyleElement[] = []
 
-  private readonly publishedVariables = new Map<string, string>()
+  private readonly publishedVariables = new Set<string>()
 
   public get rootElement(): HTMLElement | undefined {
     return this.root
   }
 
   public setRoot(element: HTMLElement): void {
-    const previous = this.variableTarget()
-
     this.root = element
-
-    for (const created of this.elements) {
-      element.appendChild(created)
-    }
-
-    for (const [property, value] of this.publishedVariables) {
-      previous.style.removeProperty(property)
-      element.style.setProperty(property, value)
-    }
   }
 
   public createSheet(): StyleSheetElement {
@@ -32,9 +22,15 @@ export class WebAppHost {
   }
 
   public publishVariable(property: string, value: string): void {
-    this.variableTarget().style.setProperty(property, value)
+    this.requireRoot().style.setProperty(property, value)
 
-    this.publishedVariables.set(property, value)
+    this.publishedVariables.add(property)
+  }
+
+  public unpublishVariable(property: string): void {
+    this.requireRoot().style.removeProperty(property)
+
+    this.publishedVariables.delete(property)
   }
 
   public clear(): void {
@@ -42,10 +38,8 @@ export class WebAppHost {
       element.remove()
     }
 
-    const target = this.variableTarget()
-
-    for (const property of this.publishedVariables.keys()) {
-      target.style.removeProperty(property)
+    for (const property of this.publishedVariables) {
+      this.root?.style.removeProperty(property)
     }
 
     this.elements.length = 0
@@ -55,14 +49,19 @@ export class WebAppHost {
     this.root = undefined
   }
 
-  private variableTarget(): HTMLElement {
-    return this.root ?? document.documentElement
+  private requireRoot(): HTMLElement {
+    if (!this.root) {
+      throw new HeleonixError(Errors.noRootHost)
+    }
+
+    return this.root
   }
 
   private appendStyleElement(): HTMLStyleElement {
+    const root = this.requireRoot()
     const element = document.createElement("style")
 
-    ;(this.root ?? document.head).appendChild(element)
+    root.appendChild(element)
 
     this.elements.push(element)
 

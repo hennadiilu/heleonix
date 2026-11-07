@@ -1,6 +1,7 @@
 import { Action, Application, ApplicationRuntime, HeleonixError, Service, StyleQualifier } from "@heleonix/hx-core"
 import { ServiceProvider } from "../src/services/ServiceProvider"
 import { IfQualifier } from "../src/styling/qualifiers/IfQualifier"
+import { StyleManager } from "../src/styling/StyleManager"
 import type {
   IActionContext,
   IActionProvider,
@@ -21,15 +22,15 @@ class StubRuntime extends ApplicationRuntime {
   }
 
   public get themeDriver(): IThemeDriver {
-    return { applyTokens: () => {}, applyArtifacts: () => {} }
+    return { apply: () => {} }
   }
 
   public get styleDriver(): IStyleDriver {
-    return { insertRule: () => {}, remove: () => {}, effectFor: () => ({}) as never }
+    return { insertRule: () => {}, remove: () => {}, createEffect: () => ({}) as never }
   }
 
   public get scheduler(): IScheduler {
-    return { scheduleCompute: () => {}, scheduleCommit: () => {} }
+    return { scheduleCompute: () => {}, scheduleCommit: () => {}, hold: () => ({ dispose: () => {} }) }
   }
 
   public stop(): void {}
@@ -45,7 +46,11 @@ class TestApplication extends Application {
   }
 
   public get qualifiers(): QualifierProvider | undefined {
-    return (this as unknown as { styles?: { qualifiers: QualifierProvider } }).styles?.qualifiers
+    const styles = (this as unknown as { clearables: readonly unknown[] }).clearables.find(
+      (clearable) => clearable instanceof StyleManager,
+    )
+
+    return (styles as { qualifiers: QualifierProvider } | undefined)?.qualifiers
   }
 }
 
@@ -54,7 +59,7 @@ class SessionService extends Service {
 }
 
 class AuditService extends Service {
-  public session(): SessionService {
+  public getSession(): SessionService {
     return this.context.services.get(SessionService)
   }
 }
@@ -91,7 +96,11 @@ class MediaQualifier extends StyleQualifier {
   }
 }
 
-const styleBootstrap = { styleDefinition: { sources: [] }, themeDefinition: { sources: [] } }
+const styleBootstrap = {
+  componentDefinition: { sources: [] },
+  styleDefinition: { sources: [] },
+  themeDefinition: { sources: [] },
+}
 
 describe("bootstrapped actions", () => {
   it("then resolves an action by the name its class declares", () => {
@@ -139,14 +148,14 @@ describe("bootstrapped services", () => {
     const app = new TestApplication({ services: [SessionService, AuditService] })
     const audit = app.services.get(AuditService)
 
-    expect(audit.session()).toBe(app.services.get(SessionService))
+    expect(audit.getSession()).toBe(app.services.get(SessionService))
   })
 
   it("then throws for a service that was not provided", () => {
     const app = new TestApplication({ services: [AuditService] })
     const audit = app.services.get(AuditService)
 
-    expect(() => audit.session()).toThrowMatching((e: Error) => (e as HeleonixError).code === "HX_CORE_0800")
+    expect(() => audit.getSession()).toThrowMatching((e: Error) => (e as HeleonixError).code === "HX_CORE_0800")
   })
 
   it("then throws on a constructor cycle rather than recursing forever", () => {

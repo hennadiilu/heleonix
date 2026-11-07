@@ -15,31 +15,31 @@ export class ScopedDefinitionIndex extends DefinitionIndex {
     super(visible)
   }
 
-  public override tagProperties(tag: string): readonly string[] {
-    return this.workspace.tagProperties(tag)
+  public override getTagProperties(tag: string): readonly string[] {
+    return this.workspace.getTagProperties(tag)
   }
 
-  public override entryReferrers(kind: ReferenceType, name: string, entry: string): readonly string[] {
-    return this.workspace.entryReferrers(kind, name, entry)
+  public override getEntryReferrers(kind: ReferenceType, name: string, entry: string): readonly string[] {
+    return this.workspace.getEntryReferrers(kind, name, entry)
   }
 
   public override isEntryUsed(kind: ReferenceType, name: string, entry: string): boolean {
     return this.workspace.isEntryUsed(kind, name, entry)
   }
 
-  public override componentProperties(component: string): readonly string[] {
-    return this.workspace.componentProperties(component)
+  public override getComponentProperties(component: string): readonly string[] {
+    return this.workspace.getComponentProperties(component)
   }
 
-  public override referencedEntries(kind: ReferenceType, name: string): readonly string[] {
-    return this.workspace.referencedEntries(kind, name)
+  public override getReferencedEntries(kind: ReferenceType, name: string): readonly string[] {
+    return this.workspace.getReferencedEntries(kind, name)
   }
 
-  public override incomingProperties(component: string): readonly string[] {
-    return this.workspace.incomingProperties(component)
+  public override getIncomingProperties(component: string): readonly string[] {
+    return this.workspace.getIncomingProperties(component)
   }
 
-  public override consumedProperties(component: string): readonly string[] {
-    return this.workspace.consumedProperties(component)
+  public override getConsumedProperties(component: string): readonly string[] {
+    return this.workspace.getConsumedProperties(component)
   }
 }

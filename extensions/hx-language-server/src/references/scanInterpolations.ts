@@ -31,7 +31,7 @@ export function scanInterpolations(text: string): IInterpolationRef[] {
 
     refs.push(
       kind
-        ? entryRef(kind, inner.slice(1), REFERENCE_SEPARATORS[kind], start, end)
+        ? parseEntryRef(kind, inner.slice(1), REFERENCE_SEPARATORS[kind], start, end)
         : { kind: "state", name: inner, start, end },
     )
   }
@@ -39,7 +39,13 @@ export function scanInterpolations(text: string): IInterpolationRef[] {
   return refs
 }
 
-function entryRef(kind: ReferenceType, ref: string, separator: string, start: number, end: number): IInterpolationRef {
+function parseEntryRef(
+  kind: ReferenceType,
+  ref: string,
+  separator: string,
+  start: number,
+  end: number,
+): IInterpolationRef {
   const split = ref.lastIndexOf(separator)
 
   if (split <= 0) {

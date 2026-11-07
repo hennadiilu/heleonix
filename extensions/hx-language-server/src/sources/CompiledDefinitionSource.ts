@@ -21,7 +21,7 @@ export class CompiledDefinitionSource implements IDefinitionSource {
     return projectCompiledDefinitions(compiled)
   }
 
-  public metas(): readonly IMetaDocument[] {
+  public getMetas(): readonly IMetaDocument[] {
     return this.lastMetas
   }
 }

@@ -1,45 +1,101 @@
 import { WebThemeDriver } from "@heleonix/hx-platform-web"
-import type { WebAppHost } from "@heleonix/hx-platform-web"
+import type { StyleSheetElement, WebAppHost } from "@heleonix/hx-platform-web"
+import type { IScheduler, ITheme } from "@heleonix/hx-core"
 
-function driverWith(): { driver: WebThemeDriver; published: Map<string, string> } {
+const createTheme = (variables: ITheme["variables"]): ITheme => ({ variables, fontFaces: {}, counterStyles: {} })
+
+const immediate: IScheduler = {
+  scheduleCompute: (job) => void job(),
+  scheduleCommit: (job) => void job(),
+  hold: () => ({ dispose: () => {} }),
+}
+
+function createDriver(scheduler: IScheduler = immediate): {
+  driver: WebThemeDriver
+  published: Map<string, string>
+  sheets: StyleSheetElement[]
+} {
   const published = new Map<string, string>()
+  const sheets: StyleSheetElement[] = []
   const host = {
     publishVariable: (property: string, value: string): void => void published.set(property, value),
+    unpublishVariable: (property: string): void => void published.delete(property),
+    createSheet: (): StyleSheetElement => {
+      const sheet = { textContent: null }
+
+      sheets.push(sheet)
+
+      return sheet
+    },
   }
 
-  return { driver: new WebThemeDriver(host as unknown as WebAppHost), published }
+  return { driver: new WebThemeDriver(host as unknown as WebAppHost, scheduler), published, sheets }
 }
 
 describe("WebThemeDriver", () => {
-  it("then publishes each token under its custom property name", () => {
-    const { driver, published } = driverWith()
+  it("then publishes in the commit phase, so a theme lands with the rest of its frame", () => {
+    const commits: (() => unknown)[] = []
+    const { driver, published, sheets } = createDriver({
+      ...immediate,
+      scheduleCommit: (job) => void commits.push(job),
+    })
 
-    driver.applyTokens(new Map([["hx-palette-blue-t60", "#0f62fe"]]))
+    driver.apply(createTheme({ "hx-blue": "#0f62fe" }))
 
-    expect([...published]).toEqual([["--hx-palette-blue-t60", "#0f62fe"]])
+    expect(published.size).toBe(0)
+    expect(sheets.length).toBe(0)
+
+    for (const job of commits) {
+      job()
+    }
+
+    expect([...published]).toEqual([["--hx-blue", "#0f62fe"]])
   })
 
-  it("then publishes an alias as a var() chain to the token it names", () => {
-    const { driver, published } = driverWith()
+  it("then publishes each variable under the custom property its id names", () => {
+    const { driver, published } = createDriver()
 
-    driver.applyTokens(
-      new Map([
-        ["hx-colors-primary", "{$Palette.Blue.t60}"],
-        ["hx-colors-surface", "light-dark({$Palette.Neutral.t0}, {$Palette.Neutral.t100})"],
-      ]),
-    )
+    driver.apply(createTheme({ "hx-blue": "#0f62fe" }))
 
-    expect(published.get("--hx-colors-primary")).toBe("var(--hx-palette-blue-t60)")
-    expect(published.get("--hx-colors-surface")).toBe(
-      "light-dark(var(--hx-palette-neutral-t0), var(--hx-palette-neutral-t100))",
-    )
+    expect([...published]).toEqual([["--hx-blue", "#0f62fe"]])
+  })
+
+  it("then publishes an alias as a var() chain to the variable it refers to", () => {
+    const { driver, published } = createDriver()
+
+    driver.apply(createTheme({ "hx-primary": "{hx-blue}", "hx-surface": "light-dark({hx-n0}, {hx-n100})" }))
+
+    expect(published.get("--hx-primary")).toBe("var(--hx-blue)")
+    expect(published.get("--hx-surface")).toBe("light-dark(var(--hx-n0), var(--hx-n100))")
   })
 
   it("then publishes a plain value unchanged", () => {
-    const { driver, published } = driverWith()
+    const { driver, published } = createDriver()
 
-    driver.applyTokens(new Map([["hx-fonts-body", "'Inter', sans-serif"]]))
+    driver.apply(createTheme({ "hx-body": "'Inter', sans-serif" }))
 
-    expect(published.get("--hx-fonts-body")).toBe("'Inter', sans-serif")
+    expect(published.get("--hx-body")).toBe("'Inter', sans-serif")
+  })
+
+  it("then unpublishes a variable the next theme lacks, so a dimension switch leaves nothing of the old theme behind", () => {
+    const { driver, published } = createDriver()
+
+    driver.apply(createTheme({ "hx-primary": "#0f62fe", "hx-accent": "#ff00aa" }))
+    driver.apply(createTheme({ "hx-primary": "#000000" }))
+
+    expect([...published]).toEqual([["--hx-primary", "#000000"]])
+  })
+
+  it("then writes the theme's at-rules into one sheet, so the next theme's replace them", () => {
+    const { driver, sheets } = createDriver()
+
+    driver.apply({ ...createTheme({}), counterStyles: { thumbs: { system: "cyclic" } } })
+
+    expect(sheets[0].textContent).toBe("@counter-style thumbs { system: cyclic; }")
+
+    driver.apply(createTheme({}))
+
+    expect(sheets.length).toBe(1)
+    expect(sheets[0].textContent).toBe("")
   })
 })

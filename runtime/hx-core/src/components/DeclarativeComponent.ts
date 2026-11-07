@@ -54,6 +54,10 @@ export class DeclarativeComponent extends Component {
   }
 
   private applyBinding = (property: IComponentProperty): MaybePromise<void> => {
+    if (this.isDestroyed) {
+      return
+    }
+
     const targetFQPropertyName = this.context.components.getTargetFQPropertyName(this, property.name)
 
     return this.context.binder.bind(targetFQPropertyName, property.binding, this.scopedParent?.fqName ?? "")
@@ -73,8 +77,12 @@ export class DeclarativeComponent extends Component {
     this.context.binder.unbind(this.context.components.getTargetFQPropertyName(this, property.name))
   }
 
-  private refreshBinding = (property: IComponentProperty): void => {
-    this.context.binder.rebind(
+  private refreshBinding = (property: IComponentProperty): MaybePromise<void> => {
+    if (this.isDestroyed) {
+      return
+    }
+
+    return this.context.binder.rebind(
       this.context.components.getTargetFQPropertyName(this, property.name),
       property.binding,
       this.scopedParent?.fqName ?? "",

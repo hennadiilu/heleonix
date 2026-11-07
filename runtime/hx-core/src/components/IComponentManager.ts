@@ -10,7 +10,7 @@ export interface IComponentManager {
     platformParent: PlatformComponent | undefined,
   ): Promise<Component>
 
-  update(component: Component, newUsage: IComponentUsage): Promise<void>
+  update(component: Component, newUsage: IComponentUsage): Promise<Component>
 
   destroy(component: Component): void
 

@@ -5,7 +5,7 @@ import type {
   IDimension,
   IStyleDeclarations,
   IThemeDefinition,
-  IThemeGroup,
+  IThemeTokenGroup,
   Kind,
 } from "@heleonix/hx-language"
 import { Errors } from "./errors/Errors"
@@ -14,10 +14,11 @@ import { HeleonixThemeCompilerError } from "./errors/HeleonixThemeCompilerError"
 const FONT_FACE_PRELUDE = "@font-face"
 const KEYFRAMES_PRELUDE = "@keyframes"
 const COUNTER_STYLE_PRELUDE = "@counter-style"
+const FONT_FACE_IDENTITY = ["font-family", "font-weight", "font-style", "font-stretch", "unicode-range"]
 
 interface Artifacts {
   keyframes: Record<string, Record<string, IStyleDeclarations>>
-  fontFaces: IStyleDeclarations[]
+  fontFaces: Record<string, IStyleDeclarations>
   counterStyles: Record<string, IStyleDeclarations>
 }
 
@@ -32,23 +33,29 @@ export class ThemeCompiler extends BlockCompiler<IThemeDefinition> {
     dimension: IDimension,
     options: ICompilerOptions,
   ): IThemeDefinition {
-    const groups: IThemeGroup = {}
-    const artifacts: Artifacts = { keyframes: {}, fontFaces: [], counterStyles: {} }
+    const tokens: IThemeTokenGroup = {}
+    const artifacts: Artifacts = { keyframes: {}, fontFaces: {}, counterStyles: {} }
 
-    buildTree(document.nodes, groups, artifacts)
+    buildTree(document.nodes, tokens, artifacts)
 
     const definition: IThemeDefinition = {
       name: options.name ?? "",
       dimension,
       usage: normalizeUsage(header.frontmatter["usage"]),
-      groups,
+      tokens,
+    }
+
+    const base = header.frontmatter["base"]
+
+    if (base) {
+      definition.base = base
     }
 
     if (Object.keys(artifacts.keyframes).length > 0) {
       definition.keyframes = artifacts.keyframes
     }
 
-    if (artifacts.fontFaces.length > 0) {
+    if (Object.keys(artifacts.fontFaces).length > 0) {
       definition.fontFaces = artifacts.fontFaces
     }
 
@@ -60,7 +67,7 @@ export class ThemeCompiler extends BlockCompiler<IThemeDefinition> {
   }
 }
 
-function buildTree(nodes: IBlockNode[], group: IThemeGroup, artifacts: Artifacts): void {
+function buildTree(nodes: IBlockNode[], group: IThemeTokenGroup, artifacts: Artifacts): void {
   for (const node of nodes) {
     if (node.kind === "declaration") {
       if (node.name in group) {
@@ -76,11 +83,13 @@ function buildTree(nodes: IBlockNode[], group: IThemeGroup, artifacts: Artifacts
   }
 }
 
-function buildBlock(block: IBlock, group: IThemeGroup, artifacts: Artifacts): void {
+function buildBlock(block: IBlock, group: IThemeTokenGroup, artifacts: Artifacts): void {
   const prelude = block.prelude
 
   if (prelude === FONT_FACE_PRELUDE) {
-    artifacts.fontFaces.push(collectDeclarations(block.nodes))
+    const descriptors = collectDeclarations(block.nodes)
+
+    register(artifacts.fontFaces, "font-face", computeFontFaceIdentity(descriptors), descriptors)
 
     return
   }
@@ -115,14 +124,14 @@ function buildBlock(block: IBlock, group: IThemeGroup, artifacts: Artifacts): vo
     throw new HeleonixThemeCompilerError(Errors.unexpectedBlock, prelude)
   }
 
-  buildTree(block.nodes, groupFor(group, prelude), artifacts)
+  buildTree(block.nodes, ensureGroup(group, prelude), artifacts)
 }
 
-function groupFor(parent: IThemeGroup, name: string): IThemeGroup {
+function ensureGroup(parent: IThemeTokenGroup, name: string): IThemeTokenGroup {
   const existing = parent[name]
 
   if (existing === undefined) {
-    const created: IThemeGroup = {}
+    const created: IThemeTokenGroup = {}
     parent[name] = created
 
     return created
@@ -141,6 +150,21 @@ function register<T>(target: Record<string, T>, artifact: string, name: string, 
   }
 
   target[name] = value
+}
+
+function computeFontFaceIdentity(descriptors: IStyleDeclarations): string {
+  return FONT_FACE_IDENTITY.filter((name) => name in descriptors)
+    .map((name) => `${name}: ${normalizeDescriptor(descriptors[name])}`)
+    .join("; ")
+}
+
+function normalizeDescriptor(value: string): string {
+  return value
+    .trim()
+    .replace(/^(["'])(.*)\1$/, "$2")
+    .replace(/\s*,\s*/g, ",")
+    .replace(/\s+/g, " ")
+    .toLowerCase()
 }
 
 function collectDeclarations(nodes: IBlockNode[]): IStyleDeclarations {

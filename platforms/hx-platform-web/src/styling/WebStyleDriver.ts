@@ -22,19 +22,26 @@ export class WebStyleDriver implements IStyleDriver {
     this.scheduler = scheduler
   }
 
+  // Sheet writes go through the commit phase in order with the class changes of
+  // the effects, so an element never shows a class whose rule is already gone or
+  // not there yet, and a rule released and re-inserted before a flush survives it.
   public insertRule(rule: IStyleRule): void {
-    this.sheet.insert(rule.id, composeRule(rule))
+    const css = composeRule(rule)
+
+    this.scheduler.scheduleCommit(() => this.sheet.insert(rule.id, css))
   }
 
   public insertKeyframes(id: string, frames: Readonly<Record<string, IStyleDeclarations>>): void {
-    this.sheet.insert(id, composeKeyframes(id, frames))
+    const css = composeKeyframes(id, frames)
+
+    this.scheduler.scheduleCommit(() => this.sheet.insert(id, css))
   }
 
   public remove(id: string): void {
-    this.sheet.remove(id)
+    this.scheduler.scheduleCommit(() => this.sheet.remove(id))
   }
 
-  public effectFor(component: Component): IStyleEffect {
+  public createEffect(component: Component): IStyleEffect {
     return new WebStyleEffect(this.rootsOf(component), this.scheduler)
   }
 }

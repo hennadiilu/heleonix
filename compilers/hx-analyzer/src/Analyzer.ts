@@ -21,6 +21,7 @@ import {
   parseRuleKey,
 } from "@heleonix/hx-language"
 import type {
+  DimensionUsage,
   IBindingExpression,
   IComponentDefinition,
   IComponentHeader,
@@ -28,9 +29,11 @@ import type {
   IComponentUsage,
   IConfigEntryDefinition,
   IDictionaryEntryDefinition,
+  IDimension,
   IMetaDocument,
   IQualifierDefinition,
   IStyleDefinition,
+  IThemeMetaEntry,
 } from "@heleonix/hx-language"
 import { Diagnostics } from "./Diagnostics"
 import type { IAnalyzerFile } from "./IAnalyzerFile"
@@ -68,8 +71,7 @@ interface IFileFacts {
   header?: IComponentHeader
   dictionaryEntries?: IDictionaryEntryDefinition
   configEntries?: IConfigEntryDefinition
-  // Theme files: this partial's flattened token space (dot-path -> value).
-  themeTokens?: Record<string, string>
+  theme?: IThemeFacts
   // Style files: every `{...}` binding source in the style, by kind (theme
   // tokens, state reads, dictionary/config references) - collected from rule
   // keys (qualifier args), declaration values and keyframe values.
@@ -77,6 +79,30 @@ interface IFileFacts {
   // Style files: the `@hx-style(for: ...)` scope paths (each split into segments).
   scopePaths?: string[][]
   compileError?: IDiagnostic
+}
+
+// Theme files: the theme's usage, base and flattened token space (dot-path -> value).
+interface IThemeFacts {
+  usage?: DimensionUsage
+  base?: string
+  tokens: Record<string, string>
+}
+
+interface IThemeFile extends IThemeFacts {
+  // Unset for a file a dependency's meta delivers, which is never diagnosed.
+  path?: string
+  dimension: IDimension
+}
+
+// Dependencies lie below the workspace, as the sources they compile to do.
+interface IThemeLayers {
+  dependencies: IThemeFile[]
+  workspace: IThemeFile[]
+}
+
+interface IThemeToken {
+  value: string
+  file?: string
 }
 
 interface IStyleBindings {
@@ -104,9 +130,12 @@ interface IIndex {
   actions: Map<string, IMemberType[] | null>
   dictionaries: Map<string, Set<string>>
   configs: Map<string, IConfigEntryDefinition[]>
-  // The merged theme token space (workspace partials + dependency meta): the
-  // `{$...}`-addressable dot-path -> leaf value.
+  // Every theme's tokens together (workspace + dependency meta): the
+  // `{$...}`-addressable dot-path -> leaf value a style may read, since a style
+  // does not know which theme will be active.
   themeTokens: Map<string, string>
+  // Theme name -> its files, for checking each theme against its own base chain.
+  themes: Map<string, IThemeLayers>
   // Component name -> every control name in its workspace definition tree, for
   // resolving `@hx-style(for: ...)` scope segments.
   controlNames: Map<string, Set<string>>
@@ -129,8 +158,8 @@ export class Analyzer {
 
   private readonly metaActions = new Map<string, IMemberType[]>()
 
-  // Theme tokens delivered by dependencies (`hx.meta.json`): path -> value.
-  private readonly metaThemeTokens = new Map<string, string>()
+  // Theme files delivered by dependencies (`hx.meta.json`), by name and dimension.
+  private readonly metaThemes = new Map<string, IThemeMetaEntry>()
 
   // Style-qualifier contracts delivered by dependencies (`hx.meta.json`).
   private readonly metaQualifiers = new Map<string, IQualifierDefinition>()
@@ -198,8 +227,8 @@ export class Analyzer {
       this.metaActions.set(entry.name, entry.params)
     }
 
-    for (const [path, value] of Object.entries(meta.themeTokens ?? {})) {
-      this.metaThemeTokens.set(path, value)
+    for (const entry of meta.themes ?? []) {
+      this.metaThemes.set(`${entry.name} ${dimensionKey(entry.dimension)}`, entry)
     }
 
     for (const entry of meta.qualifiers ?? []) {
@@ -207,19 +236,19 @@ export class Analyzer {
     }
   }
 
-  public converters(): IConverterActionInfo[] {
-    return this.converterActionInfos("Converter", this.metaConverters)
+  public getConverters(): IConverterActionInfo[] {
+    return this.collectConverterActionInfos("Converter", this.metaConverters)
   }
 
-  public actions(): IConverterActionInfo[] {
-    return this.converterActionInfos("Action", this.metaActions)
+  public getActions(): IConverterActionInfo[] {
+    return this.collectConverterActionInfos("Action", this.metaActions)
   }
 
-  public components(): IComponentInfo[] {
+  public getComponents(): IComponentInfo[] {
     return [...this.componentInfos.values()].sort((a, b) => a.name.localeCompare(b.name))
   }
 
-  public qualifiers(): IQualifierDefinition[] {
+  public getQualifiers(): IQualifierDefinition[] {
     const byName = new Map<string, IQualifierDefinition>(this.metaQualifiers)
 
     for (const found of this.discoveredQualifiers) {
@@ -231,11 +260,17 @@ export class Analyzer {
     return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name))
   }
 
-  public themeTokens(): Map<string, string> {
-    const tokens = new Map<string, string>(this.metaThemeTokens)
+  public getThemeTokens(): Map<string, string> {
+    const tokens = new Map<string, string>()
+
+    for (const entry of this.metaThemes.values()) {
+      for (const [tokenPath, value] of Object.entries(entry.tokens)) {
+        tokens.set(tokenPath, value)
+      }
+    }
 
     for (const state of this.files.values()) {
-      for (const [tokenPath, value] of Object.entries(state.facts?.themeTokens ?? {})) {
+      for (const [tokenPath, value] of Object.entries(state.facts?.theme?.tokens ?? {})) {
         tokens.set(tokenPath, value)
       }
     }
@@ -243,7 +278,7 @@ export class Analyzer {
     return tokens
   }
 
-  public controlNames(): Map<string, string[]> {
+  public getControlNames(): Map<string, string[]> {
     const names = new Map<string, Set<string>>()
 
     for (const [name, controls] of this.metaControlNames) {
@@ -419,7 +454,8 @@ export class Analyzer {
       actions: new Map(),
       dictionaries: new Map(),
       configs: new Map(),
-      themeTokens: new Map(this.metaThemeTokens),
+      themeTokens: this.getThemeTokens(),
+      themes: this.themeLayers(),
       controlNames: new Map(),
       diagnostics: [],
     }
@@ -489,13 +525,41 @@ export class Analyzer {
         entries.push(facts.configEntries)
         index.configs.set(name, entries)
       }
-
-      for (const [tokenPath, value] of Object.entries(facts.themeTokens ?? {})) {
-        index.themeTokens.set(tokenPath, value)
-      }
     }
 
     return index
+  }
+
+  private themeLayers(): Map<string, IThemeLayers> {
+    const themes = new Map<string, IThemeLayers>()
+
+    const layersOf = (name: string): IThemeLayers => {
+      const existing = themes.get(name)
+
+      if (existing) {
+        return existing
+      }
+
+      const created: IThemeLayers = { dependencies: [], workspace: [] }
+
+      themes.set(name, created)
+
+      return created
+    }
+
+    for (const entry of this.metaThemes.values()) {
+      layersOf(entry.name).dependencies.push(entry)
+    }
+
+    for (const state of this.files.values()) {
+      const theme = state.facts?.theme
+
+      if (theme) {
+        layersOf(state.file.name).workspace.push({ ...theme, path: state.file.path, dimension: state.file.dimension })
+      }
+    }
+
+    return themes
   }
 
   private discoverClasses(index: IIndex): void {
@@ -506,13 +570,19 @@ export class Analyzer {
     }
 
     this.discovered = resolver.discover()
-    this.discoveredQualifiers = resolver.qualifiers()
-    this.discoveredComponents = resolver.components()
+    this.discoveredQualifiers = resolver.getQualifiers()
+    this.discoveredComponents = resolver.getComponents()
 
     for (const found of this.discovered) {
       if (!found.hasHxName) {
         index.diagnostics.push(
-          diagnostic(Diagnostics.missingHxName, found.file, found.className, found.className, found.base.toLowerCase()),
+          createDiagnostic(
+            Diagnostics.missingHxName,
+            found.file,
+            found.className,
+            found.className,
+            found.base.toLowerCase(),
+          ),
         )
 
         continue
@@ -526,7 +596,7 @@ export class Analyzer {
     for (const qualifier of this.discoveredQualifiers) {
       if (!qualifier.hasHxName) {
         index.diagnostics.push(
-          diagnostic(
+          createDiagnostic(
             Diagnostics.missingHxName,
             qualifier.file,
             qualifier.className,
@@ -543,7 +613,13 @@ export class Analyzer {
     for (const component of this.discoveredComponents) {
       if (!component.hasHxName) {
         index.diagnostics.push(
-          diagnostic(Diagnostics.missingHxName, component.file, component.className, component.className, "component"),
+          createDiagnostic(
+            Diagnostics.missingHxName,
+            component.file,
+            component.className,
+            component.className,
+            "component",
+          ),
         )
 
         continue
@@ -566,7 +642,10 @@ export class Analyzer {
     }
   }
 
-  private converterActionInfos(base: "Converter" | "Action", meta: Map<string, IMemberType[]>): IConverterActionInfo[] {
+  private collectConverterActionInfos(
+    base: "Converter" | "Action",
+    meta: Map<string, IMemberType[]>,
+  ): IConverterActionInfo[] {
     const byName = new Map<string, IConverterActionInfo>()
 
     for (const [name, params] of meta) {
@@ -644,7 +723,7 @@ export class Analyzer {
 
       if (!result || !result.resolved) {
         declared.resolvable = false
-        index.diagnostics.push(diagnostic(Diagnostics.unresolvedPropsType, owner.file, owner.text, owner.name))
+        index.diagnostics.push(createDiagnostic(Diagnostics.unresolvedPropsType, owner.file, owner.text, owner.name))
 
         continue
       }
@@ -653,7 +732,9 @@ export class Analyzer {
         declared.members.set(member.name, member)
 
         if (member.isFunction && owner.kind === "props") {
-          index.diagnostics.push(diagnostic(Diagnostics.functionProp, owner.file, member.name, member.name, owner.name))
+          index.diagnostics.push(
+            createDiagnostic(Diagnostics.functionProp, owner.file, member.name, member.name, owner.name),
+          )
         }
       }
     }
@@ -667,7 +748,7 @@ export class Analyzer {
   ): void {
     for (const usage of usages) {
       if (!BUILTIN_TAGS.has(usage.tag) && !index.components.has(usage.tag)) {
-        diagnostics.push(diagnostic(Diagnostics.unknownComponent, file, usage.tag, usage.tag))
+        diagnostics.push(createDiagnostic(Diagnostics.unknownComponent, file, usage.tag, usage.tag))
       }
 
       if (usage.tag === EXECUTE_TAG) {
@@ -707,7 +788,7 @@ export class Analyzer {
     if (binding) {
       if (binding.type === "state" && binding.value && !index.components.has(binding.value)) {
         diagnostics.push(
-          diagnostic(Diagnostics.unknownOverrideComponent, file, binding.value, binding.value, override.target),
+          createDiagnostic(Diagnostics.unknownOverrideComponent, file, binding.value, binding.value, override.target),
         )
       } else if (binding.type !== "state") {
         this.diagnoseBinding(binding, file, index, diagnostics)
@@ -732,14 +813,16 @@ export class Analyzer {
     switch (binding.type) {
       case "dictionary": {
         if (!resolveEntryRef(binding.value, index.dictionaries)) {
-          diagnostics.push(diagnostic(Diagnostics.unknownDictionaryEntry, file, `@${binding.value}`, binding.value))
+          diagnostics.push(
+            createDiagnostic(Diagnostics.unknownDictionaryEntry, file, `@${binding.value}`, binding.value),
+          )
         }
 
         break
       }
       case "config": {
         if (!resolveConfigRef(binding.value, index.configs)) {
-          diagnostics.push(diagnostic(Diagnostics.unknownConfigEntry, file, `#${binding.value}`, binding.value))
+          diagnostics.push(createDiagnostic(Diagnostics.unknownConfigEntry, file, `#${binding.value}`, binding.value))
         }
 
         break
@@ -763,7 +846,7 @@ export class Analyzer {
       const name = match[1]
 
       if (!index.converters.has(name)) {
-        diagnostics.push(diagnostic(Diagnostics.unknownConverter, file, name, name))
+        diagnostics.push(createDiagnostic(Diagnostics.unknownConverter, file, name, name))
 
         continue
       }
@@ -827,7 +910,7 @@ export class Analyzer {
       const member = byName.get(name)
 
       if (!member) {
-        diagnostics.push(diagnostic(unknownArg, file, name, name, ownerName))
+        diagnostics.push(createDiagnostic(unknownArg, file, name, name, ownerName))
 
         continue
       }
@@ -837,7 +920,7 @@ export class Analyzer {
       if (ownerKind === ACTION_OWNER && !member.readonly) {
         if (binding.type !== "state" || !binding.value) {
           diagnostics.push(
-            diagnostic(Diagnostics.inOutNotWritable, file, name, name, ownerName, displaySource(binding)),
+            createDiagnostic(Diagnostics.inOutNotWritable, file, name, name, ownerName, formatSource(binding)),
           )
         }
 
@@ -849,7 +932,7 @@ export class Analyzer {
 
     for (const member of members ?? []) {
       if (!member.optional && !provided.has(member.name)) {
-        diagnostics.push(diagnostic(missingArg, file, member.name, member.name, ownerName))
+        diagnostics.push(createDiagnostic(missingArg, file, member.name, member.name, ownerName))
       }
     }
   }
@@ -857,14 +940,14 @@ export class Analyzer {
   private diagnoseExecute(usage: IComponentUsage, file: string, index: IIndex, diagnostics: IDiagnostic[]): void {
     const properties = usage.properties ?? []
     const actionProp = properties.find((property) => property.name === ACTION_ATTRIBUTE)
-    const name = actionProp ? staticName(actionProp.binding) : undefined
+    const name = actionProp ? extractStaticName(actionProp.binding) : undefined
 
     if (!name || !IDENTIFIER.test(name)) {
       return
     }
 
     if (!index.actions.has(name)) {
-      diagnostics.push(diagnostic(Diagnostics.unknownAction, file, name, name))
+      diagnostics.push(createDiagnostic(Diagnostics.unknownAction, file, name, name))
 
       return
     }
@@ -887,9 +970,6 @@ export class Analyzer {
   }
 
   private diagnoseThemeReferences(index: IIndex, diagnostics: IDiagnostic[]): void {
-    const aliasGraph = new Map<string, string[]>()
-    const tokenFile = new Map<string, string>()
-
     for (const state of this.files.values()) {
       const facts = state.facts
 
@@ -897,32 +977,14 @@ export class Analyzer {
         continue
       }
 
-      for (const [tokenPath, value] of Object.entries(facts.themeTokens ?? {})) {
-        tokenFile.set(tokenPath, state.file.path)
-
-        const resolved: string[] = []
-
-        for (const ref of themeRefsOf(value)) {
-          if (index.themeTokens.has(ref)) {
-            resolved.push(ref)
-          } else {
-            diagnostics.push(diagnostic(Diagnostics.unknownThemeToken, state.file.path, `{$${ref}}`, `{$${ref}}`))
-          }
-        }
-
-        aliasGraph.set(tokenPath, resolved)
-      }
-
       for (const ref of facts.styleBindings?.theme ?? []) {
         if (!index.themeTokens.has(ref)) {
-          diagnostics.push(diagnostic(Diagnostics.unknownThemeToken, state.file.path, `{$${ref}}`, `{$${ref}}`))
+          diagnostics.push(createDiagnostic(Diagnostics.unknownThemeToken, state.file.path, `{$${ref}}`, `{$${ref}}`))
         }
       }
     }
 
-    for (const tokenPath of findAliasCycles(aliasGraph)) {
-      diagnostics.push(diagnostic(Diagnostics.themeAliasCycle, tokenFile.get(tokenPath) ?? "", tokenPath, tokenPath))
-    }
+    diagnoseThemes(index.themes, diagnostics)
   }
 
   private diagnoseStyleScopes(index: IIndex, diagnostics: IDiagnostic[]): void {
@@ -948,7 +1010,7 @@ export class Analyzer {
             !BUILTIN_TAGS.has(segment)
           ) {
             diagnostics.push(
-              diagnostic(Diagnostics.unknownScopeSegment, state.file.path, segment, segment, path.join(".")),
+              createDiagnostic(Diagnostics.unknownScopeSegment, state.file.path, segment, segment, path.join(".")),
             )
           }
         }
@@ -985,8 +1047,10 @@ export class Analyzer {
       }
 
       for (const path of facts.styleBindings.state) {
-        if (!pool.has(rootSegment(path))) {
-          diagnostics.push(diagnostic(Diagnostics.unknownStateBinding, state.file.path, path, path, state.file.name))
+        if (!pool.has(extractRootSegment(path))) {
+          diagnostics.push(
+            createDiagnostic(Diagnostics.unknownStateBinding, state.file.path, path, path, state.file.name),
+          )
         }
       }
     }
@@ -1011,7 +1075,178 @@ export class Analyzer {
   }
 }
 
-function themeRefsOf(value: string): string[] {
+// Each theme is checked against its own base chain under every dimension its
+// files name, since a dimension may change a token or the base itself: where a
+// theme applies, its aliases must resolve without cycles, and its base must
+// exist without leading back to it.
+function diagnoseThemes(themes: ReadonlyMap<string, IThemeLayers>, diagnostics: IDiagnostic[]): void {
+  const reported = new Set<string>()
+
+  const report = (found: IDiagnostic): void => {
+    const key = `${found.code} ${found.file} ${found.subject ?? ""}`
+
+    if (!reported.has(key)) {
+      reported.add(key)
+      diagnostics.push(found)
+    }
+  }
+
+  for (const [name, layers] of themes) {
+    diagnoseDuplicateThemeFiles(name, layers.workspace, report)
+
+    const own = new Set(layers.workspace.map((file) => file.path))
+
+    if (own.size === 0) {
+      continue
+    }
+
+    for (const dimension of themeDimensions(layers)) {
+      const tokens = resolveThemeChain(name, dimension, themes, [], report)
+      const aliasGraph = new Map<string, string[]>()
+
+      for (const [tokenPath, token] of tokens) {
+        const refs = collectThemeRefs(token.value)
+
+        aliasGraph.set(
+          tokenPath,
+          refs.filter((ref) => tokens.has(ref)),
+        )
+
+        if (!own.has(token.file)) {
+          continue
+        }
+
+        for (const ref of refs) {
+          if (!tokens.has(ref)) {
+            report(createDiagnostic(Diagnostics.unknownThemeToken, token.file!, `{$${ref}}`, `{$${ref}}`))
+          }
+        }
+      }
+
+      for (const tokenPath of findAliasCycles(aliasGraph)) {
+        const file = tokens.get(tokenPath)?.file
+
+        if (own.has(file)) {
+          report(createDiagnostic(Diagnostics.themeAliasCycle, file!, tokenPath, tokenPath))
+        }
+      }
+    }
+  }
+}
+
+// The tokens of a theme laid over its whole base chain under one dimension,
+// each with the file it comes from.
+function resolveThemeChain(
+  name: string,
+  dimension: IDimension,
+  themes: ReadonlyMap<string, IThemeLayers>,
+  chain: readonly string[],
+  report: (found: IDiagnostic) => void,
+): Map<string, IThemeToken> {
+  const tokens = new Map<string, IThemeToken>()
+  const layers = themes.get(name)
+
+  if (!layers) {
+    return tokens
+  }
+
+  const files = applyingThemeFiles(layers, dimension)
+  const based = files.findLast((file) => file.base !== undefined)
+  const base = based?.base
+
+  if (based && base !== undefined) {
+    if (base === name || chain.includes(base)) {
+      if (based.path) {
+        report(
+          createDiagnostic(Diagnostics.themeBaseCycle, based.path, base, base, [...chain, name, base].join(" -> ")),
+        )
+      }
+    } else if (!themes.has(base)) {
+      if (based.path) {
+        report(createDiagnostic(Diagnostics.unknownThemeBase, based.path, base, base, name))
+      }
+    } else {
+      for (const [tokenPath, token] of resolveThemeChain(base, dimension, themes, [...chain, name], report)) {
+        tokens.set(tokenPath, token)
+      }
+    }
+  }
+
+  for (const file of files) {
+    for (const [tokenPath, value] of Object.entries(file.tokens)) {
+      tokens.set(tokenPath, { value, file: file.path })
+    }
+  }
+
+  return tokens
+}
+
+// The files of a theme that apply under a dimension, in the order the runtime
+// loader merges them: dependencies below the workspace, each by specificity,
+// with an overriding file starting the theme over.
+function applyingThemeFiles(layers: IThemeLayers, dimension: IDimension): IThemeFile[] {
+  let files: IThemeFile[] = []
+
+  for (const layer of [layers.dependencies, layers.workspace]) {
+    const matching = layer
+      .filter((file) => Object.keys(file.dimension).every((key) => file.dimension[key] === dimension[key]))
+      .sort((left, right) => Object.keys(left.dimension).length - Object.keys(right.dimension).length)
+
+    for (const file of matching) {
+      if (file.usage === "override") {
+        files = []
+      }
+
+      files.push(file)
+    }
+  }
+
+  return files
+}
+
+// The no-dimension case and every dimension a theme's files name.
+function themeDimensions(layers: IThemeLayers): IDimension[] {
+  const dimensions = new Map<string, IDimension>([["", {}]])
+
+  for (const file of [...layers.dependencies, ...layers.workspace]) {
+    dimensions.set(dimensionKey(file.dimension), file.dimension)
+  }
+
+  return [...dimensions.values()]
+}
+
+function diagnoseDuplicateThemeFiles(
+  name: string,
+  files: readonly IThemeFile[],
+  report: (found: IDiagnostic) => void,
+): void {
+  const byDimension = new Map<string, IThemeFile[]>()
+
+  for (const file of files) {
+    const key = dimensionKey(file.dimension)
+
+    byDimension.set(key, [...(byDimension.get(key) ?? []), file])
+  }
+
+  for (const [key, same] of byDimension) {
+    if (same.length < 2) {
+      continue
+    }
+
+    for (const file of same) {
+      report(createDiagnostic(Diagnostics.duplicateThemeFile, file.path!, undefined, name, key || "no dimension"))
+    }
+  }
+}
+
+function dimensionKey(dimension: IDimension): string {
+  return Object.keys(dimension)
+    .sort()
+    .map((name) => `${name}=${dimension[name]}`)
+    .join(", ")
+}
+
+function collectThemeRefs(value: string): string[] {
   const refs: string[] = []
 
   for (const inner of extractParameters(value)) {
@@ -1073,8 +1308,8 @@ function diagnoseStateInference(
   }
 
   for (const path of reads) {
-    if (!pool.has(rootSegment(path))) {
-      diagnostics.push(diagnostic(Diagnostics.unknownStateBinding, file, path, path, definition.tag))
+    if (!pool.has(extractRootSegment(path))) {
+      diagnostics.push(createDiagnostic(Diagnostics.unknownStateBinding, file, path, path, definition.tag))
     }
   }
 }
@@ -1129,7 +1364,7 @@ function collectState(
       if (property.name.includes(".") || property.name.includes(":")) {
         // Dotted/control-addressed names (event captures, remote captures) are
         // not data reads: their value is a state slot the component writes.
-        writes.add(rootSegment(binding.value))
+        writes.add(extractRootSegment(binding.value))
       } else if (property.name !== NAME_ATTRIBUTE) {
         reads.push(binding.value)
       }
@@ -1147,7 +1382,7 @@ function collectState(
   }
 }
 
-function rootSegment(path: string): string {
+function extractRootSegment(path: string): string {
   const match = /^[^.:]+/.exec(path)
 
   return match ? match[0] : path
@@ -1175,7 +1410,7 @@ function diagnoseProp(
     // Open components (native elements) allow attributes beyond their
     // enumerated contract (`class`, `data-*`, `aria-*`, ...).
     if (!declared.open) {
-      diagnostics.push(diagnostic(Diagnostics.unknownProp, file, name, name, tag))
+      diagnostics.push(createDiagnostic(Diagnostics.unknownProp, file, name, name, tag))
     }
 
     return
@@ -1200,15 +1435,15 @@ function diagnoseMemberValue(
   const expected = member.kind === "enum" ? "string" : member.kind
 
   if (expected === "string" || expected === "number" || expected === "boolean") {
-    const source = sourceScalarKind(binding, index)
+    const source = inferSourceScalarKind(binding, index)
 
     if (source !== undefined && source !== expected) {
       diagnostics.push(
-        diagnostic(
+        createDiagnostic(
           Diagnostics.valueKindMismatch,
           file,
-          sourceSubject(binding),
-          displaySource(binding),
+          extractSourceSubject(binding),
+          formatSource(binding),
           memberName,
           ownerDesc,
           expected,
@@ -1220,49 +1455,60 @@ function diagnoseMemberValue(
     }
   }
 
-  const bad = outOfEnumValue(binding, member)
+  const bad = findOutOfEnumValue(binding, member)
 
   if (bad !== undefined) {
     diagnostics.push(
-      diagnostic(Diagnostics.propTypeMismatch, file, bad, bad, memberName, ownerDesc, member.enumValues!.join(" | ")),
+      createDiagnostic(
+        Diagnostics.propTypeMismatch,
+        file,
+        bad,
+        bad,
+        memberName,
+        ownerDesc,
+        member.enumValues!.join(" | "),
+      ),
     )
   }
 }
 
-function staticName(binding: IBindingExpression): string | undefined {
+function extractStaticName(binding: IBindingExpression): string | undefined {
   if (binding.type !== "literal") {
     return undefined
   }
 
-  const value: unknown = safeParse(binding.value)
+  const value: unknown = tryParseJson(binding.value)
 
   return typeof value === "string" ? value.trim() : undefined
 }
 
-function outOfEnumValue(binding: IBindingExpression, member: IMemberType): string | undefined {
+function findOutOfEnumValue(binding: IBindingExpression, member: IMemberType): string | undefined {
   if (member.kind !== "enum" || !member.enumValues || binding.type !== "literal") {
     return undefined
   }
 
-  const value: unknown = safeParse(binding.value)
+  const value: unknown = tryParseJson(binding.value)
 
   return typeof value === "string" && !member.enumValues.includes(value) ? value : undefined
 }
 
-function sourceScalarKind(binding: IBindingExpression, index: IIndex): "string" | "number" | "boolean" | undefined {
+function inferSourceScalarKind(
+  binding: IBindingExpression,
+  index: IIndex,
+): "string" | "number" | "boolean" | undefined {
   switch (binding.type) {
     case "literal":
-      return scalarOf(safeParse(binding.value))
+      return inferScalarKind(tryParseJson(binding.value))
     case "dictionary":
       return "string"
     case "config":
-      return scalarOf(resolveConfigValue(binding.value, index.configs))
+      return inferScalarKind(resolveConfigValue(binding.value, index.configs))
     default:
       return undefined
   }
 }
 
-function scalarOf(value: unknown): "string" | "number" | "boolean" | undefined {
+function inferScalarKind(value: unknown): "string" | "number" | "boolean" | undefined {
   const type = typeof value
 
   return type === "string" || type === "number" || type === "boolean" ? type : undefined
@@ -1286,20 +1532,20 @@ function resolveConfigValue(ref: string, index: Map<string, IConfigEntryDefiniti
   return undefined
 }
 
-function sourceSubject(binding: IBindingExpression): string {
+function extractSourceSubject(binding: IBindingExpression): string {
   if (binding.type === "literal") {
-    const value: unknown = safeParse(binding.value)
+    const value: unknown = tryParseJson(binding.value)
 
     return typeof value === "string" ? value : binding.value
   }
 
-  return displaySource(binding)
+  return formatSource(binding)
 }
 
-function displaySource(binding: IBindingExpression): string {
+function formatSource(binding: IBindingExpression): string {
   switch (binding.type) {
     case "literal": {
-      const value: unknown = safeParse(binding.value)
+      const value: unknown = tryParseJson(binding.value)
 
       return typeof value === "string" ? `'${value}'` : binding.value
     }
@@ -1354,7 +1600,17 @@ async function compileFacts(file: IAnalyzerFile): Promise<IFileFacts> {
       }
       case EXT_THEME: {
         const definition = await new ThemeCompiler().compile(file.source, file.dimension, { name: file.name })
-        return { themeTokens: flattenThemeTokens(definition.groups) }
+        const theme: IThemeFacts = { tokens: flattenThemeTokens(definition.tokens) }
+
+        if (definition.usage) {
+          theme.usage = definition.usage
+        }
+
+        if (definition.base) {
+          theme.base = definition.base
+        }
+
+        return { theme }
       }
       case EXT_STYLE: {
         const definition = await new StyleCompiler().compile(file.source, file.dimension, { name: file.name })
@@ -1481,7 +1737,7 @@ function resolveConfigRef(ref: string, index: Map<string, IConfigEntryDefinition
   return entries?.some((object) => key in object) ?? false
 }
 
-function safeParse(raw: string): unknown {
+function tryParseJson(raw: string): unknown {
   try {
     return JSON.parse(raw)
   } catch {
@@ -1489,7 +1745,7 @@ function safeParse(raw: string): unknown {
   }
 }
 
-function diagnostic(
+function createDiagnostic(
   template: { code: string; severity: IDiagnostic["severity"]; message: string },
   file: string,
   subject: string | undefined,

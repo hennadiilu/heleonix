@@ -58,6 +58,10 @@ export class WebPlatformComponent extends PlatformComponent {
     return super.build(fqName, definition, usage, parent, scopedParent, platformParent)
   }
 
+  // Placement goes through the commit phase, in order with every other write,
+  // so what a dimension switch builds, moves or removes reaches the page with
+  // the rest of the switch. The nodes are captured now: a destroy right after an
+  // unmount releases them.
   public override mount(anchor?: PlatformComponent): void {
     const host = this.platformParent
 
@@ -65,14 +69,18 @@ export class WebPlatformComponent extends PlatformComponent {
       return
     }
 
+    const native = this.native
     const anchorNative = anchor instanceof WebPlatformComponent ? anchor.native : null
-    const before = anchorNative && anchorNative.parentNode === host.native ? anchorNative : null
 
-    if (this.native.parentNode === host.native && this.native.nextSibling === before) {
-      return
-    }
+    this.context.scheduler.scheduleCommit(() => {
+      const before = anchorNative && anchorNative.parentNode === host.native ? anchorNative : null
 
-    host.native.insertBefore(this.native, before)
+      if (native.parentNode === host.native && native.nextSibling === before) {
+        return
+      }
+
+      host.native.insertBefore(native, before)
+    })
   }
 
   public override unmount(): void {
@@ -82,9 +90,13 @@ export class WebPlatformComponent extends PlatformComponent {
       return
     }
 
-    if (host.native.contains(this.native)) {
-      host.native.removeChild(this.native)
-    }
+    const native = this.native
+
+    this.context.scheduler.scheduleCommit(() => {
+      if (host.native.contains(native)) {
+        host.native.removeChild(native)
+      }
+    })
   }
 
   public override destroy(): void {

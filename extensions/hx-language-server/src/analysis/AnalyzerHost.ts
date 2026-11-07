@@ -65,13 +65,13 @@ export class AnalyzerHost {
     this.roots = roots
     this.exclude = exclude
     this.files.clear()
-    this.loadProjects(this.packageDirsOf(true), false)
+    this.loadProjects(this.collectPackageDirs(true), false)
   }
 
   // Re-reads the packages and TypeScript projects - a `package.json`, a
   // `tsconfig` or the installed dependencies changed. Scopes rebuild on next use.
   public reloadProjects(): void {
-    this.loadProjects(this.packageDirsOf(false), true)
+    this.loadProjects(this.collectPackageDirs(false), true)
   }
 
   public addMeta(meta: IMetaDocument): void {
@@ -84,7 +84,7 @@ export class AnalyzerHost {
     }
 
     for (const scope of this.scopes.values()) {
-      for (const live of this.withoutLiveContracts(meta)) {
+      for (const live of this.stripLiveContracts(meta)) {
         scope.analyzer.addMeta(live)
       }
 
@@ -94,7 +94,7 @@ export class AnalyzerHost {
 
   // A TypeScript source changed: each scope's next analysis re-scans its
   // projects, whose programs re-read only files modified since.
-  public typesChanged(): void {
+  public invalidateScopes(): void {
     for (const scope of this.scopes.values()) {
       scope.version += 1
     }
@@ -102,37 +102,37 @@ export class AnalyzerHost {
 
   // The directories to watch for TypeScript sources and projects, outermost
   // only: the roots and the packages linked in from outside them.
-  public typeProjectDirs(): string[] {
-    const external = this.graph.externalPackages().map((node) => node.dir)
+  public collectTypeProjectDirs(): string[] {
+    const external = this.graph.getExternalPackages().map((node) => node.dir)
     const dirs = [...new Set([...this.roots, ...external].map((dir) => path.resolve(dir)))].sort()
 
     return dirs.filter((dir) => !dirs.some((other) => other !== dir && isWithin(other, dir)))
   }
 
   /** The packages a file can see - its owning package's scope, or the whole workspace. */
-  public packageScope(filePath?: string): IPackageScope {
-    return this.graph.scopeOf(filePath)
+  public getPackageScope(filePath?: string): IPackageScope {
+    return this.graph.getScope(filePath)
   }
 
   /** The contracts a file can use, analyzing its scope first when stale. */
   public async snapshot(filePath?: string): Promise<IAnalyzerSnapshot> {
-    const scope = this.scopeOf(filePath)
+    const scope = this.getScope(filePath)
 
     await this.analyze(scope).catch(() => [])
 
     return {
-      converters: scope.analyzer.converters(),
-      actions: scope.analyzer.actions(),
-      components: scope.analyzer.components(),
-      themeTokens: scope.analyzer.themeTokens(),
-      qualifiers: scope.analyzer.qualifiers(),
-      controlNames: scope.analyzer.controlNames(),
+      converters: scope.analyzer.getConverters(),
+      actions: scope.analyzer.getActions(),
+      components: scope.analyzer.getComponents(),
+      themeTokens: scope.analyzer.getThemeTokens(),
+      qualifiers: scope.analyzer.getQualifiers(),
+      controlNames: scope.analyzer.getControlNames(),
     }
   }
 
   /** Drops the scopes no open file belongs to. */
   public retain(openFiles: Iterable<string>): void {
-    const kept = new Set([...openFiles].map((file) => this.graph.scopeOf(file).key))
+    const kept = new Set([...openFiles].map((file) => this.graph.getScope(file).key))
 
     for (const key of [...this.scopes.keys()]) {
       if (!kept.has(key)) {
@@ -164,7 +164,7 @@ export class AnalyzerHost {
 
     for (const scope of this.scopes.values()) {
       if (scope.packages.contains(filePath)) {
-        scope.analyzer.setFile(this.analyzerFile(filePath, source))
+        scope.analyzer.setFile(this.createAnalyzerFile(filePath, source))
         scope.version += 1
       }
     }
@@ -181,8 +181,8 @@ export class AnalyzerHost {
     }
   }
 
-  public async diagnosticsFor(filePath: string, document: TextDocument): Promise<Diagnostic[]> {
-    const findings = await this.analyze(this.scopeOf(filePath))
+  public async diagnose(filePath: string, document: TextDocument): Promise<Diagnostic[]> {
+    const findings = await this.analyze(this.getScope(filePath))
     const result: Diagnostic[] = []
     const text = document.getText()
 
@@ -195,13 +195,13 @@ export class AnalyzerHost {
         continue
       }
 
-      const severity = toDiagnosticSeverity(this.configs.levelOf(finding.code, finding.severity, filePath))
+      const severity = toDiagnosticSeverity(this.configs.resolveLevel(finding.code, finding.severity, filePath))
 
       if (severity === undefined) {
         continue
       }
 
-      for (const range of rangesOf(text, finding, document)) {
+      for (const range of findRanges(text, finding, document)) {
         result.push({
           range,
           severity,
@@ -217,7 +217,7 @@ export class AnalyzerHost {
 
   // Each root's packages: those its workspace manifest declares, else every
   // folder holding a `package.json` - walking the roots (reading their sources) either way.
-  private packageDirsOf(readSources: boolean): string[] {
+  private collectPackageDirs(readSources: boolean): string[] {
     return this.roots.flatMap((root) => {
       const walked: string[] = []
 
@@ -228,7 +228,7 @@ export class AnalyzerHost {
   }
 
   private loadProjects(packageDirs: readonly string[], fresh: boolean): void {
-    const typescript = this.roots.map((root) => this.configs.typescriptOf(root))
+    const typescript = this.roots.map((root) => this.configs.getTypescriptOptions(root))
 
     this.graph = new PackageGraph(
       this.roots,
@@ -254,8 +254,8 @@ export class AnalyzerHost {
     this.scopes.clear()
   }
 
-  private scopeOf(filePath?: string): IScope {
-    const packages = this.graph.scopeOf(filePath)
+  private getScope(filePath?: string): IScope {
+    const packages = this.graph.getScope(filePath)
     let scope = this.scopes.get(packages.key)
 
     if (!scope) {
@@ -263,13 +263,13 @@ export class AnalyzerHost {
 
       for (const [file, source] of this.files) {
         if (packages.contains(file)) {
-          analyzer.setFile(this.analyzerFile(file, source))
+          analyzer.setFile(this.createAnalyzerFile(file, source))
         }
       }
 
-      analyzer.setTypeProgramHosts(this.hostsOf(packages), this.discoverableIn(packages))
+      analyzer.setTypeProgramHosts(this.collectHosts(packages), this.createDiscoverableFilter(packages))
 
-      for (const meta of this.metasOf(packages)) {
+      for (const meta of this.collectMetas(packages)) {
         analyzer.addMeta(meta)
       }
 
@@ -292,7 +292,7 @@ export class AnalyzerHost {
 
   // Each package's own projects (those a `projects` pattern found inside it),
   // else the project governing its folder; a linked package's own `tsconfig`.
-  private hostsOf(packages: IPackageScope): ITypeProgramHost[] {
+  private collectHosts(packages: IPackageScope): ITypeProgramHost[] {
     const hosts: ITypeProgramHost[] = []
 
     const add = (found: readonly ITypeProgramHost[]): void => {
@@ -305,24 +305,26 @@ export class AnalyzerHost {
 
     if (packages.key === "") {
       for (const config of this.tsconfigs) {
-        add(this.projects.hostsOf(config))
+        add(this.projects.collectHosts(config))
       }
 
       for (const root of this.roots) {
         if (!this.tsconfigs.some((config) => isWithin(root, config))) {
-          add(this.projects.fallbackOf(root))
+          add(this.projects.findFallbackHosts(root))
         }
       }
     }
 
     for (const node of packages.packages) {
       if (node.external) {
-        add(this.externalHostsOf(node))
+        add(this.collectExternalHosts(node))
       } else if (packages.key !== "") {
-        const own = this.tsconfigs.filter((config) => this.graph.ownerOf(config) === node)
+        const own = this.tsconfigs.filter((config) => this.graph.findOwner(config) === node)
 
         add(
-          own.length > 0 ? own.flatMap((config) => this.projects.hostsOf(config)) : this.projects.fallbackOf(node.dir),
+          own.length > 0
+            ? own.flatMap((config) => this.projects.collectHosts(config))
+            : this.projects.findFallbackHosts(node.dir),
         )
       }
     }
@@ -333,7 +335,7 @@ export class AnalyzerHost {
   // The sources whose classes a scope sees: its own package's, and those of the
   // dependencies that can declare a class at all - only the runtime declaring
   // the bases, or a package reaching it, can. Other projects are never built.
-  private discoverableIn(packages: IPackageScope): ((fileName: string) => boolean) | undefined {
+  private createDiscoverableFilter(packages: IPackageScope): ((fileName: string) => boolean) | undefined {
     if (packages.key === "") {
       return undefined
     }
@@ -343,35 +345,35 @@ export class AnalyzerHost {
     )
 
     return (fileName) => {
-      const node = this.graph.packageOf(fileName)
+      const node = this.graph.findPackage(fileName)
 
       return node !== undefined && declaring.has(node)
     }
   }
 
-  private externalHostsOf(node: IPackageNode): ITypeProgramHost[] {
+  private collectExternalHosts(node: IPackageNode): ITypeProgramHost[] {
     const configPath = path.join(node.dir, CONFIG_FILE)
 
-    return fs.existsSync(configPath) ? this.projects.hostsOf(configPath) : []
+    return fs.existsSync(configPath) ? this.projects.collectHosts(configPath) : []
   }
 
   // The manifests of what the scope's packages install, each package version
   // once, plus those of configured definition sources.
-  private metasOf(packages: IPackageScope): IMetaDocument[] {
+  private collectMetas(packages: IPackageScope): IMetaDocument[] {
     const metas: IMetaDocument[] = []
 
     for (const node of packages.packages) {
-      for (const meta of this.dependencyMetasOf(node.dir)) {
+      for (const meta of this.loadDependencyMetas(node.dir)) {
         if (meta.package === undefined || !metas.some((other) => isSameRelease(other, meta))) {
           metas.push(meta)
         }
       }
     }
 
-    return [...metas, ...this.extraMetas].flatMap((meta) => this.withoutLiveContracts(meta))
+    return [...metas, ...this.extraMetas].flatMap((meta) => this.stripLiveContracts(meta))
   }
 
-  private dependencyMetasOf(dir: string): readonly IMetaDocument[] {
+  private loadDependencyMetas(dir: string): readonly IMetaDocument[] {
     let metas = this.dependencyMetas.get(dir)
 
     if (!metas) {
@@ -390,24 +392,24 @@ export class AnalyzerHost {
 
   // A manifest describes sources the workspace may read directly: a workspace
   // package's are read whole, a linked package's TypeScript contracts too.
-  private withoutLiveContracts(meta: IMetaDocument): IMetaDocument[] {
+  private stripLiveContracts(meta: IMetaDocument): IMetaDocument[] {
     if (meta.package === undefined) {
       return [meta]
     }
 
-    if (this.graph.packageNames(false).has(meta.package)) {
+    if (this.graph.getPackageNames(false).has(meta.package)) {
       return []
     }
 
-    if (this.graph.packageNames(true).has(meta.package)) {
+    if (this.graph.getPackageNames(true).has(meta.package)) {
       return [{ ...meta, converters: undefined, actions: undefined, qualifiers: undefined }]
     }
 
     return [meta]
   }
 
-  private analyzerFile(filePath: string, source: string): IAnalyzerFile {
-    return { path: filePath, ext: path.extname(filePath).toLowerCase(), ...this.configs.assetOf(filePath), source }
+  private createAnalyzerFile(filePath: string, source: string): IAnalyzerFile {
+    return { path: filePath, ext: path.extname(filePath).toLowerCase(), ...this.configs.getAsset(filePath), source }
   }
 
   private walk(dir: string, packageDirs: string[], readSources: boolean): void {
@@ -451,7 +453,7 @@ function isWithin(parent: string, child: string): boolean {
   return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)
 }
 
-function rangesOf(
+function findRanges(
   text: string,
   finding: IDiagnostic,
   document: TextDocument,

@@ -29,7 +29,7 @@ describe("AnalyzerHost", () => {
         host.seed([root], new Set())
 
         const document = TextDocument.create(pathToFileURL(formPath).toString(), "heleonix-component", 1, formSource)
-        const result = await host.diagnosticsFor(formPath, document)
+        const result = await host.diagnose(formPath, document)
 
         expect(result.length).toBe(1)
         expect(result[0].code).toBe("HX_ANALYZER_0002")
@@ -51,7 +51,7 @@ describe("AnalyzerHost", () => {
 
         const document = TextDocument.create(pathToFileURL(formPath).toString(), "heleonix-component", 1, formSource)
 
-        expect(await host.diagnosticsFor(formPath, document)).toEqual([])
+        expect(await host.diagnose(formPath, document)).toEqual([])
       })
     })
   })
@@ -82,7 +82,7 @@ describe("AnalyzerHost", () => {
         host.seed([root], new Set())
 
         const document = TextDocument.create(pathToFileURL(formPath).toString(), "heleonix-component", 1, formSource)
-        const result = await host.diagnosticsFor(formPath, document)
+        const result = await host.diagnose(formPath, document)
 
         expect(result.map((entry) => entry.code)).toEqual(["HX_ANALYZER_0102"])
         expect(result[0].severity).toBe(DiagnosticSeverity.Error)

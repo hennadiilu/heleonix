@@ -17,7 +17,9 @@ export abstract class BlockCompiler<TResult> {
 
     const header = splitFrontmatter(source)
 
-    if (!header.body.trim()) {
+    // An overlay may consist of frontmatter alone, such as a theme file that only
+    // picks another base for its dimension.
+    if (!header.body.trim() && Object.keys(header.frontmatter).length === 0) {
       throw new HeleonixCompilerError(Errors.emptySource)
     }
 

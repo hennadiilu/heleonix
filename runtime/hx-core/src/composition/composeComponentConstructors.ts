@@ -4,13 +4,13 @@ import type { ComponentConstructor } from "../components/ComponentConstructor"
 import { DeclarativeComponent } from "../components/DeclarativeComponent"
 import { Content } from "../components/Content"
 import { Children } from "../components/Children"
-import { hxNameMap } from "./hxNameMap"
+import { indexByHxName } from "./indexByHxName"
 
 export function composeComponentConstructors(
   bootstrap: IApplicationBootstrap,
   deps: { runtime: ApplicationRuntime },
 ): Map<string, ComponentConstructor> {
-  return hxNameMap<ComponentConstructor>(
+  return indexByHxName<ComponentConstructor>(
     [DeclarativeComponent, Content, Children],
     deps.runtime.componentConstructors,
     bootstrap.components ?? [],

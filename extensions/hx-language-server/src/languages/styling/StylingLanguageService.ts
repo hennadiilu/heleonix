@@ -39,11 +39,11 @@ export class StylingLanguageService implements ILanguageService {
     ]
   }
 
-  public diagnostics(): Diagnostic[] {
+  public diagnose(): Diagnostic[] {
     return []
   }
 
-  public completion(doc: TextDocument, position: Position, context: ILanguageContext): CompletionItem[] {
+  public complete(doc: TextDocument, position: Position, context: ILanguageContext): CompletionItem[] {
     const offset = doc.offsetAt(position)
     const component = path.basename(doc.uri).split(".")[0]
 

@@ -20,7 +20,7 @@ export const Errors = {
   },
   duplicateArtifact: {
     code: "HX_COMPILER_0703",
-    ...(DEV && { message: "Duplicate theme '@{0}' artifact named '{1}'." }),
+    ...(DEV && { message: "Duplicate theme '@{0}' artifact '{1}'." }),
   },
   unexpectedStatement: {
     code: "HX_COMPILER_0704",

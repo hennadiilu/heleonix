@@ -10,7 +10,9 @@ export abstract class DefinitionLoader<
 > implements IClearable {
   protected readonly selectionStrategy: DefinitionSelectionStrategy
 
-  protected readonly definitions = new Map<string, TDefinition | undefined>()
+  protected readonly definitions = new Map<string, Promise<TDefinition | undefined>>()
+
+  private readonly names = new Set<string>()
 
   protected abstract readonly defaultUsage: DimensionUsage
 
@@ -24,28 +26,55 @@ export abstract class DefinitionLoader<
 
   public clear(): void {
     this.definitions.clear()
+    this.names.clear()
   }
 
-  public async loadDefinition(name: string): Promise<TDefinition | undefined> {
-    const key = `${name}.${this.dimensions.currentKey}`
+  // Loads, for the current dimension, every definition loaded so far, so a
+  // dimension switch finds what it re-resolves already cached. A failure is not
+  // cached, so the switch's own load retries it.
+  public async warm(): Promise<void> {
+    await Promise.allSettled([...this.names].map((name) => this.loadDefinition(name)))
+  }
 
-    if (this.definitions.has(key)) {
-      return this.definitions.get(key)
+  // A load resolves for the dimension current when it starts, even if the
+  // dimension changes while a source is still loading.
+  public loadDefinition(name: string): Promise<TDefinition | undefined> {
+    return this.loadDefinitionAt(name, this.dimensions.current, this.dimensions.currentKey)
+  }
+
+  protected loadDefinitionAt(
+    name: string,
+    dimension: IDimension,
+    dimensionKey: string,
+  ): Promise<TDefinition | undefined> {
+    this.names.add(name)
+
+    return this.share(this.definitions, `${name}.${dimensionKey}`, () => this.resolveDefinition(name, dimension))
+  }
+
+  // Concurrent callers share one load; a failed load is not cached, so a later
+  // call retries it.
+  protected share<T>(cache: Map<string, Promise<T>>, key: string, load: () => Promise<T>): Promise<T> {
+    const cached = cache.get(key)
+
+    if (cached) {
+      return cached
     }
 
-    const resolvedDefinition =
-      this.selectionStrategy === DefinitionSelectionStrategy.Layered
-        ? await this.resolveLayeredDefinition(name)
-        : this.resolveDefinitionsAcrossSources(await this.getApplicableDefinitions(name))
+    const loading = load()
 
-    this.definitions.set(key, resolvedDefinition)
+    cache.set(key, loading)
 
-    return resolvedDefinition
+    loading.catch(() => {
+      if (cache.get(key) === loading) {
+        cache.delete(key)
+      }
+    })
+
+    return loading
   }
 
-  protected async getApplicableDefinitions(name: string): Promise<readonly TDefinition[]> {
-    const dimension = this.dimensions.current
-
+  protected async loadApplicableDefinitions(name: string, dimension: IDimension): Promise<readonly TDefinition[]> {
     if (this.selectionStrategy === DefinitionSelectionStrategy.All) {
       const all: TDefinition[] = []
 
@@ -70,33 +99,40 @@ export abstract class DefinitionLoader<
     return []
   }
 
-  protected async resolveLayeredDefinition(name: string): Promise<TDefinition | undefined> {
+  protected async resolveLayeredDefinition(name: string, dimension: IDimension): Promise<TDefinition | undefined> {
     const layers: (readonly TDefinition[])[] = []
 
     for (let index = this.sources.length - 1; index >= 0; index--) {
-      const definitions = await this.sources[index].loadDefinitions(name, this.dimensions.current)
+      const definitions = await this.sources[index].loadDefinitions(name, dimension)
 
       layers.push(definitions)
 
-      if (definitions.some((definition) => this.replacesLowerLayers(definition))) {
+      if (definitions.some((definition) => this.replacesLowerLayers(definition, dimension))) {
         break
       }
     }
 
     return layers.reduceRight<TDefinition | undefined>(
-      (merged, definitions) => this.mergeMatches(definitions, merged),
+      (merged, definitions) => this.mergeMatches(definitions, dimension, merged),
       undefined,
     )
   }
 
-  protected resolveDefinitionsAcrossSources(definitions: readonly TDefinition[]): TDefinition | undefined {
-    return this.mergeMatches(definitions)
+  protected resolveDefinitionsAcrossSources(
+    definitions: readonly TDefinition[],
+    dimension: IDimension,
+  ): TDefinition | undefined {
+    return this.mergeMatches(definitions, dimension)
   }
 
-  protected mergeMatches(definitions: readonly TDefinition[], base?: TDefinition): TDefinition | undefined {
+  protected mergeMatches(
+    definitions: readonly TDefinition[],
+    dimension: IDimension,
+    base?: TDefinition,
+  ): TDefinition | undefined {
     return mergeDimensions(
       definitions,
-      this.dimensions.current,
+      dimension,
       this.dimensions.definitions,
       (mergeBase, extension) => this.mergeDeeply(mergeBase, extension),
       this.defaultUsage,
@@ -104,11 +140,17 @@ export abstract class DefinitionLoader<
     )
   }
 
-  protected replacesLowerLayers(definition: TDefinition): boolean {
+  protected replacesLowerLayers(definition: TDefinition, dimension: IDimension): boolean {
     return (
       (definition.usage ?? this.defaultUsage) === "override" &&
-      matchDimension(definition.dimension, this.dimensions.current, this.dimensions.definitions) !== undefined
+      matchDimension(definition.dimension, dimension, this.dimensions.definitions) !== undefined
     )
+  }
+
+  private async resolveDefinition(name: string, dimension: IDimension): Promise<TDefinition | undefined> {
+    return this.selectionStrategy === DefinitionSelectionStrategy.Layered
+      ? this.resolveLayeredDefinition(name, dimension)
+      : this.resolveDefinitionsAcrossSources(await this.loadApplicableDefinitions(name, dimension), dimension)
   }
 
   protected abstract mergeDeeply(base: TDefinition | undefined, extension: TDefinition): TDefinition

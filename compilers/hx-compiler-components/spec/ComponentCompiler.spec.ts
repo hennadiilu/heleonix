@@ -58,7 +58,7 @@ events: GreetingEvents
   })
 
   describe("given the attribute forms of a component usage", () => {
-    async function usage(attributes: string) {
+    async function compileUsage(attributes: string) {
       const result = await new ComponentCompiler().compile(
         `<Component><Button ${attributes} /></Component>`,
         {},
@@ -70,10 +70,10 @@ events: GreetingEvents
 
     describe("when a value is quoted static text", () => {
       it("then binds it as a string literal, in either quote style", async () => {
-        expect((await usage(`variant="primary"`)).properties).toEqual([
+        expect((await compileUsage(`variant="primary"`)).properties).toEqual([
           { name: "variant", binding: { type: "literal", value: '"primary"' } },
         ])
-        expect((await usage(`variant='primary'`)).properties).toEqual([
+        expect((await compileUsage(`variant='primary'`)).properties).toEqual([
           { name: "variant", binding: { type: "literal", value: '"primary"' } },
         ])
       })
@@ -81,7 +81,7 @@ events: GreetingEvents
 
     describe("when an attribute carries no value", () => {
       it("then binds it as the boolean literal true", async () => {
-        expect((await usage("isVisible")).properties).toEqual([
+        expect((await compileUsage("isVisible")).properties).toEqual([
           { name: "isVisible", binding: { type: "literal", value: "true" } },
         ])
       })
@@ -89,22 +89,22 @@ events: GreetingEvents
 
     describe("when a value is braced", () => {
       it("then parses it against the binding grammar", async () => {
-        expect((await usage("value={userName}")).properties).toEqual([
+        expect((await compileUsage("value={userName}")).properties).toEqual([
           { name: "value", binding: { type: "state", value: "userName" } },
         ])
-        expect((await usage("label={@Buttons.save}")).properties).toEqual([
+        expect((await compileUsage("label={@Buttons.save}")).properties).toEqual([
           { name: "label", binding: { type: "dictionary", value: "Buttons.save" } },
         ])
-        expect((await usage("maxWidth={12.3}")).properties).toEqual([
+        expect((await compileUsage("maxWidth={12.3}")).properties).toEqual([
           { name: "maxWidth", binding: { type: "literal", value: "12.3" } },
         ])
       })
 
       it("then reads a quoted source as a literal and a bare one as state, so a chain is unambiguous", async () => {
-        expect((await usage("shape={'circle' | Pick}")).properties).toEqual([
+        expect((await compileUsage("shape={'circle' | Pick}")).properties).toEqual([
           { name: "shape", binding: { type: "literal", value: '"circle"', converters: ["Pick"] } },
         ])
-        expect((await usage("shape={circle | Pick}")).properties).toEqual([
+        expect((await compileUsage("shape={circle | Pick}")).properties).toEqual([
           { name: "shape", binding: { type: "state", value: "circle", converters: ["Pick"] } },
         ])
       })
@@ -112,13 +112,13 @@ events: GreetingEvents
 
     describe("when the brace short form is used", () => {
       it("then binds the property of that name to the state of the same name", async () => {
-        expect((await usage("{userName}")).properties).toEqual([
+        expect((await compileUsage("{userName}")).properties).toEqual([
           { name: "userName", binding: { type: "state", value: "userName" } },
         ])
       })
 
       it("then keeps the property name when the expression carries converters", async () => {
-        expect((await usage("{userName | Truncate}")).properties).toEqual([
+        expect((await compileUsage("{userName | Truncate}")).properties).toEqual([
           { name: "userName", binding: { type: "state", value: "userName", converters: ["Truncate"] } },
         ])
       })
@@ -134,7 +134,7 @@ events: GreetingEvents
 
     describe("when a braced value is not a valid expression", () => {
       it("then reports the invalid binding", async () => {
-        await expectAsync(usage("value={not a binding}")).toBeRejectedWith(
+        await expectAsync(compileUsage("value={not a binding}")).toBeRejectedWith(
           jasmine.objectContaining({ code: "HX_COMPILER_0400" }),
         )
       })
@@ -142,7 +142,7 @@ events: GreetingEvents
   })
 
   describe("given element text", () => {
-    async function content(text: string) {
+    async function compileContent(text: string) {
       const result = await new ComponentCompiler().compile(
         `<Component><span>${text}</span></Component>`,
         {},
@@ -154,19 +154,19 @@ events: GreetingEvents
 
     describe("when the text is static", () => {
       it("then binds it as a string literal", async () => {
-        expect(await content("Save changes")).toEqual({ type: "literal", value: '"Save changes"' })
+        expect(await compileContent("Save changes")).toEqual({ type: "literal", value: '"Save changes"' })
       })
     })
 
     describe("when the text is one braced expression", () => {
       it("then binds the expression it holds", async () => {
-        expect(await content("{@Buttons.save}")).toEqual({ type: "dictionary", value: "Buttons.save" })
+        expect(await compileContent("{@Buttons.save}")).toEqual({ type: "dictionary", value: "Buttons.save" })
       })
     })
   })
 
   describe("given a component override", () => {
-    async function override(attribute: string) {
+    async function compileOverride(attribute: string) {
       const result = await new ComponentCompiler().compile(
         `<Component><Button ${attribute} /></Component>`,
         {},
@@ -178,7 +178,7 @@ events: GreetingEvents
 
     describe("when the value is quoted static text", () => {
       it("then names the replacement component directly", async () => {
-        expect(await override(`add:Component="CustomAddButton"`)).toEqual([
+        expect(await compileOverride(`add:Component="CustomAddButton"`)).toEqual([
           { target: "add", binding: { type: "literal", value: '"CustomAddButton"' } },
         ])
       })
@@ -186,7 +186,7 @@ events: GreetingEvents
 
     describe("when the value is a braced reference", () => {
       it("then resolves the name through the referenced entry", async () => {
-        expect(await override("add:Component={@Components.CustomAddButton}")).toEqual([
+        expect(await compileOverride("add:Component={@Components.CustomAddButton}")).toEqual([
           { target: "add", binding: { type: "dictionary", value: "Components.CustomAddButton" } },
         ])
       })
@@ -194,7 +194,7 @@ events: GreetingEvents
 
     describe("when the value is empty", () => {
       it("then leaves the target rendering nothing", async () => {
-        expect(await override(`add:Component=""`)).toEqual([{ target: "add" }])
+        expect(await compileOverride(`add:Component=""`)).toEqual([{ target: "add" }])
       })
     })
   })

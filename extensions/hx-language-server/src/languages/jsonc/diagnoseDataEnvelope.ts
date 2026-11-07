@@ -21,7 +21,7 @@ export function diagnoseDataEnvelope(doc: TextDocument): IDataEnvelope {
     body = split.body
     frontmatter = split.frontmatter
   } catch (e) {
-    diagnostics.push(fromCompilerError(doc, e, 0))
+    diagnostics.push(convertCompilerError(doc, e, 0))
     return { diagnostics, bodyStart: 0, parseOk: false }
   }
 
@@ -45,13 +45,13 @@ export function diagnoseDataEnvelope(doc: TextDocument): IDataEnvelope {
     new JsoncParser().parse(body)
   } catch (e) {
     parseOk = false
-    diagnostics.push(fromCompilerError(doc, e, bodyStart))
+    diagnostics.push(convertCompilerError(doc, e, bodyStart))
   }
 
   return { diagnostics, body, bodyStart, parseOk }
 }
 
-function fromCompilerError(doc: TextDocument, e: unknown, base: number): Diagnostic {
+function convertCompilerError(doc: TextDocument, e: unknown, base: number): Diagnostic {
   const message = e instanceof Error ? e.message : String(e)
   const offset = e instanceof HeleonixCompilerError && e.offset !== undefined ? base + e.offset : base
   const length = doc.getText().length

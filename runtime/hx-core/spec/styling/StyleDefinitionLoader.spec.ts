@@ -16,7 +16,7 @@ class SourceB extends DefinitionSource<IStyleDefinition> {
   }
 }
 
-function loaderWith(sources: (new () => DefinitionSource<IStyleDefinition>)[]): StyleDefinitionLoader {
+function createLoader(sources: (new () => DefinitionSource<IStyleDefinition>)[]): StyleDefinitionLoader {
   return new StyleDefinitionLoader(
     new DimensionManager([]),
     sources.map((Source) => new Source()),
@@ -25,17 +25,17 @@ function loaderWith(sources: (new () => DefinitionSource<IStyleDefinition>)[]): 
 
 describe("StyleDefinitionLoader", () => {
   it("then merges a component's definitions across sources per-declaration", async () => {
-    const definition = await loaderWith([SourceA, SourceB]).loadDefinition("Button")
+    const definition = await createLoader([SourceA, SourceB]).loadDefinition("Button")
 
     expect(definition?.rules).toEqual({ "": { color: "red", padding: "4px" }, Hover: { color: "blue" } })
   })
 
   it("then returns undefined for a component with no definitions", async () => {
-    expect(await loaderWith([SourceA, SourceB]).loadDefinition("Missing")).toBeUndefined()
+    expect(await createLoader([SourceA, SourceB]).loadDefinition("Missing")).toBeUndefined()
   })
 
   it("then caches the merged result per name and dimension", async () => {
-    const loader = loaderWith([SourceA, SourceB])
+    const loader = createLoader([SourceA, SourceB])
 
     expect(await loader.loadDefinition("Button")).toBe(await loader.loadDefinition("Button"))
   })

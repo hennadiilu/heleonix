@@ -3,7 +3,7 @@ import type { IComponentInfo } from "@heleonix/hx-analyzer"
 import type { IXmlScan } from "@heleonix/hx-compiler-core"
 import type { Location } from "vscode-languageserver"
 
-export function definitionComponent(
+export function findComponentDefinition(
   offset: number,
   scan: IXmlScan,
   components: readonly IComponentInfo[],

@@ -90,7 +90,7 @@ function makeGraph(): Graph {
   return { state, binder: new Binder(state, evaluator), evaluator }
 }
 
-function heapUsedMb(): number {
+function measureHeapUsedMb(): number {
   const g = (globalThis as unknown as { gc?: () => void }).gc
 
   g?.()
@@ -99,7 +99,7 @@ function heapUsedMb(): number {
   return process.memoryUsage().heapUsed / (1024 * 1024)
 }
 
-const binding = (value: string, converter: string): IBindingExpression => ({
+const createBinding = (value: string, converter: string): IBindingExpression => ({
   type: "state",
   value,
   converters: [`${converter}(factor: 2)`],
@@ -133,7 +133,7 @@ async function benchRecompute(iterations: number, converter: string): Promise<nu
   const source = joinFQPropertyName("app", "src")
 
   state.setValue(source, 1)
-  await binder.bind("view:out", binding("src", converter), "app")
+  await binder.bind("view:out", createBinding("src", converter), "app")
 
   for (let i = 0; i < 20000; i++) {
     state.setValue(source, i)
@@ -175,13 +175,13 @@ async function benchHeap(count: number, converter: string): Promise<number> {
     state.setValue(joinFQPropertyName("app", `v${i}`), i)
   }
 
-  const before = heapUsedMb()
+  const before = measureHeapUsedMb()
 
   for (let i = 0; i < count; i++) {
-    await binder.bind(`C${i}:out`, binding(`v${i}`, converter), "app")
+    await binder.bind(`C${i}:out`, createBinding(`v${i}`, converter), "app")
   }
 
-  const after = heapUsedMb()
+  const after = measureHeapUsedMb()
 
   if (binder.constructor.name === "") {
     console.log(state)
@@ -196,24 +196,28 @@ async function main(): Promise<void> {
   const BIND = 20000
   const HEAP = 20000
 
-  const resolveAsyncMs = await benchResolve(RESOLVE, binding("v", "Async"))
-  const resolveSyncMs = await benchResolve(RESOLVE, binding("v", "Sync"))
+  const resolveAsyncMs = await benchResolve(RESOLVE, createBinding("v", "Async"))
+  const resolveSyncMs = await benchResolve(RESOLVE, createBinding("v", "Sync"))
   const resolveBareMs = await benchResolve(RESOLVE, { type: "state", value: "v", converters: ["Bare"] })
   const recomputeSyncMs = await benchRecompute(RECOMPUTE, "Sync")
   const bindEdgeMs = await benchBind(BIND, (i) => ({ type: "state", value: `v${i}` }))
-  const bindSyncMs = await benchBind(BIND, (i) => binding(`v${i}`, "Sync"))
-  const bindAsyncMs = await benchBind(BIND, (i) => binding(`v${i}`, "Async"))
+  const bindSyncMs = await benchBind(BIND, (i) => createBinding(`v${i}`, "Sync"))
+  const bindAsyncMs = await benchBind(BIND, (i) => createBinding(`v${i}`, "Async"))
   const heapMb = await benchHeap(HEAP, "Sync")
 
-  const per = (ms: number, n: number): string => `${((ms / n) * 1000).toFixed(3)} µs`
+  const formatPerOp = (ms: number, n: number): string => `${((ms / n) * 1000).toFixed(3)} µs`
   const rows = [
-    ["resolve ASYNC converter (await)", per(resolveAsyncMs, RESOLVE), `${resolveAsyncMs.toFixed(0)} ms`],
-    ["resolve SYNC converter (1 arg)", per(resolveSyncMs, RESOLVE), `${resolveSyncMs.toFixed(0)} ms`],
-    ["resolve BARE converter (no args)", per(resolveBareMs, RESOLVE), `${resolveBareMs.toFixed(0)} ms`],
-    ["recompute SYNC (state→format→write)", per(recomputeSyncMs, RECOMPUTE), `${recomputeSyncMs.toFixed(0)} ms`],
-    ["bind: state edge (sync)", per(bindEdgeMs, BIND), `${bindEdgeMs.toFixed(0)} ms`],
-    ["bind: sync converter (sync)", per(bindSyncMs, BIND), `${bindSyncMs.toFixed(0)} ms`],
-    ["bind: async converter (await)", per(bindAsyncMs, BIND), `${bindAsyncMs.toFixed(0)} ms`],
+    ["resolve ASYNC converter (await)", formatPerOp(resolveAsyncMs, RESOLVE), `${resolveAsyncMs.toFixed(0)} ms`],
+    ["resolve SYNC converter (1 arg)", formatPerOp(resolveSyncMs, RESOLVE), `${resolveSyncMs.toFixed(0)} ms`],
+    ["resolve BARE converter (no args)", formatPerOp(resolveBareMs, RESOLVE), `${resolveBareMs.toFixed(0)} ms`],
+    [
+      "recompute SYNC (state→format→write)",
+      formatPerOp(recomputeSyncMs, RECOMPUTE),
+      `${recomputeSyncMs.toFixed(0)} ms`,
+    ],
+    ["bind: state edge (sync)", formatPerOp(bindEdgeMs, BIND), `${bindEdgeMs.toFixed(0)} ms`],
+    ["bind: sync converter (sync)", formatPerOp(bindSyncMs, BIND), `${bindSyncMs.toFixed(0)} ms`],
+    ["bind: async converter (await)", formatPerOp(bindAsyncMs, BIND), `${bindAsyncMs.toFixed(0)} ms`],
     ["heap (sync)", `${((heapMb * 1024 * 1024) / HEAP).toFixed(0)} B/binding`, `${heapMb.toFixed(1)} MB`],
   ]
 

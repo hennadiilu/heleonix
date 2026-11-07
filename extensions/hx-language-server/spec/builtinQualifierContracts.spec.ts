@@ -24,7 +24,7 @@ const components: IComponentInfo[] = [
 
 const repo = path.resolve(process.cwd(), "../..")
 
-function sourceOf(dir: string): string {
+function getSourceDir(dir: string): string {
   return path.join(repo, dir, "src").split(path.sep).join("/")
 }
 
@@ -47,9 +47,9 @@ describe("built-in qualifier contracts read from hx-core's TypeScript types", ()
           module: "ESNext",
           moduleResolution: "Bundler",
           paths: {
-            "@heleonix/hx-core": [sourceOf("runtime/hx-core")],
-            "@heleonix/hx-language": [sourceOf("common/hx-language")],
-            "@heleonix/hx-utils": [sourceOf("common/hx-utils")],
+            "@heleonix/hx-core": [getSourceDir("runtime/hx-core")],
+            "@heleonix/hx-language": [getSourceDir("common/hx-language")],
+            "@heleonix/hx-utils": [getSourceDir("common/hx-utils")],
           },
         },
         include: ["src"],
@@ -61,7 +61,7 @@ describe("built-in qualifier contracts read from hx-core's TypeScript types", ()
     const host = new AnalyzerHost()
 
     host.seed([root], new Set())
-    await host.diagnosticsFor(
+    await host.diagnose(
       stylePath,
       TextDocument.create(pathToFileURL(stylePath).href, "heleonix-hx-style", 1, "color: red;\n"),
     )
@@ -79,17 +79,17 @@ describe("built-in qualifier contracts read from hx-core's TypeScript types", ()
     fs.rmSync(root, { recursive: true, force: true })
   })
 
-  function at(text: string): { doc: TextDocument; offset: number } {
+  function parseCursor(text: string): { doc: TextDocument; offset: number } {
     const offset = text.indexOf("|")
 
     return { doc: TextDocument.create("file:///Card.hxs", "hxs", 1, text.replace("|", "")), offset }
   }
 
-  function labels(text: string): string[] {
-    const { doc, offset } = at(text)
+  function collectLabels(text: string): string[] {
+    const { doc, offset } = parseCursor(text)
 
     return new StylingLanguageService("style", EXT_STYLE)
-      .completion(doc, doc.positionAt(offset), context)
+      .complete(doc, doc.positionAt(offset), context)
       .map((item) => item.label)
       .sort()
   }
@@ -108,19 +108,19 @@ describe("built-in qualifier contracts read from hx-core's TypeScript types", ()
     expect(context.qualifiers.map((qualifier) => qualifier.name)).toEqual(
       jasmine.arrayContaining(["If", "Media", "Pseudo"]),
     )
-    expect(labels("@hx-|")).toEqual(["if"])
+    expect(collectLabels("@hx-|")).toEqual(["if"])
   })
 
   it("then completes the component's properties for `value: {`", () => {
-    expect(labels("@hx-if(value: {|}) { color: red; }")).toEqual(["isSaving", "variant"])
+    expect(collectLabels("@hx-if(value: {|}) { color: red; }")).toEqual(["isSaving", "variant"])
   })
 
   it("then completes the argument names", () => {
-    expect(labels("@hx-if(|) {}")).toEqual(["is", "isNot", "value"])
+    expect(collectLabels("@hx-if(|) {}")).toEqual(["is", "isNot", "value"])
   })
 
   it("then shows the contract and its docs on hover", () => {
-    const { doc, offset } = at("@hx-i|f(value: {isSaving}) {}")
+    const { doc, offset } = parseCursor("@hx-i|f(value: {isSaving}) {}")
     const hover = new StylingLanguageService("style", EXT_STYLE).hover(doc, doc.positionAt(offset), context)
     const value = (hover!.contents as MarkupContent).value
 

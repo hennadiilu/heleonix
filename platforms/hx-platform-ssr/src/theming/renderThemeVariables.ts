@@ -1,5 +1,6 @@
-import { interpolateValue } from "@heleonix/hx-platform-web"
+import type { ITheme } from "@heleonix/hx-core"
+import { composeThemeVariables } from "@heleonix/hx-platform-web"
 
-export function renderThemeVariables(tokens: ReadonlyMap<string, string>): string {
-  return [...tokens].map(([name, value]) => `--${name}: ${interpolateValue(value)}`).join("; ")
+export function renderThemeVariables(variables: ITheme["variables"]): string {
+  return [...composeThemeVariables(variables)].map(([property, value]) => `${property}: ${value}`).join("; ")
 }

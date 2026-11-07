@@ -2,7 +2,7 @@ import { StyleCompiler } from "@heleonix/hx-compiler-styles"
 
 const compiler = new StyleCompiler()
 
-async function rules(source: string): Promise<Record<string, Record<string, string>>> {
+async function compileRules(source: string): Promise<Record<string, Record<string, string>>> {
   return (await compiler.compile(source, {}, { name: "MyComponent" })).rules
 }
 
@@ -38,7 +38,7 @@ box-shadow: 10px {someProp}px {$Colors.Roles.Primary.bg};
 }`
 
     it("then compiles to the documented signature-keyed rules", async () => {
-      expect(await rules(source)).toEqual({
+      expect(await compileRules(source)).toEqual({
         "": {
           width: "8px",
           "box-shadow": "10px {someProp}px {$Colors.Roles.Primary.bg}",
@@ -77,7 +77,7 @@ font-family: {$Type.Body.family};
 }`
 
     it("then resolves nested for-paths relative to the parent", async () => {
-      expect(await rules(source)).toEqual({
+      expect(await compileRules(source)).toEqual({
         "": {
           color: "{$Colors.Text.default}",
           "font-family": "{$Type.Body.family}",
@@ -97,7 +97,7 @@ font-family: {$Type.Body.family};
 @media (400px <= width <= 700px), print { font-size: 12px; }`
 
     it("then canonicalizes queries into Media signatures", async () => {
-      expect(await rules(source)).toEqual({
+      expect(await compileRules(source)).toEqual({
         "Media(query:(max-width:{$Breakpoints.mobile}) and (orientation:landscape))": { color: "#123" },
         "Media(query:print)": { display: "none" },
         "Media(query:(prefers-color-scheme:dark))": { "background-color": "{$Colors.Bg.inverse}" },
@@ -106,7 +106,7 @@ font-family: {$Type.Body.family};
     })
 
     it("then sorts `and` operands alphabetically for a stable key", async () => {
-      const compiled = await rules("@media (orientation: landscape) and (max-width: 600px) { color: red; }")
+      const compiled = await compileRules("@media (orientation: landscape) and (max-width: 600px) { color: red; }")
 
       expect(Object.keys(compiled)).toEqual(["Media(query:(max-width:600px) and (orientation:landscape))"])
     })
@@ -120,7 +120,7 @@ font-family: {$Type.Body.family};
 :hover { ::before { color: {$Colors.Roles.Primary.bgHovered}; } }`
 
     it("then maps to PascalCase signatures with the pseudo-element last", async () => {
-      expect(await rules(source)).toEqual({
+      expect(await compileRules(source)).toEqual({
         FocusWithin: { outline: "{$BorderWidths.medium} solid {$Colors.Border.focus}" },
         Disabled: { opacity: "{$Opacity.disabled}" },
         "NthChild(2n)": { "background-color": "{$Colors.Bg.surfaceSunken}" },

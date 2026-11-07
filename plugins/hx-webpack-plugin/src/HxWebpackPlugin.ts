@@ -14,8 +14,8 @@ import {
   isIncludedSource,
   isSkipped,
   resolveBuildSettings,
-  configReportOf,
-  packageTypeHosts,
+  createConfigReport,
+  createPackageTypeHosts,
   CompiledAssets,
   PackageValidation,
   PackageMetaBuilder,
@@ -110,7 +110,7 @@ export class HxWebpackPlugin {
     // The build's settings - these options over the package's `hx.config.json`,
     // shared with editors - re-read whenever a file they came from changes, or a
     // configuration appears where one was looked for.
-    let settings = this.settingsOf(context)
+    let settings = this.resolveSettings(context)
     let session: ISession | undefined
 
     // Shared by every source the loader compiles: a settings reload updates it in
@@ -239,7 +239,7 @@ export class HxWebpackPlugin {
       }
 
       for (const kind of changedKinds) {
-        const content = generateDefinitionSource(kind, this.sources[kind].className, byKind[kind], {
+        const content = generateDefinitionSource(this.sources[kind].className, byKind[kind], {
           loading: this.loading,
           chunkName: this.chunkName,
         })
@@ -254,7 +254,7 @@ export class HxWebpackPlugin {
       const changed = [...(compiler.modifiedFiles ?? []), ...(compiler.removedFiles ?? [])]
 
       if (changed.some((file) => watched.has(file))) {
-        settings = this.settingsOf(context)
+        settings = this.resolveSettings(context)
         loaderOptions.dimensions = settings.dimensions
         loaderOptions.dependencies = settings.lookup.files
         session = undefined
@@ -267,7 +267,7 @@ export class HxWebpackPlugin {
     // A configuration that fails to load leaves the build on the defaults, reported
     // as an error until it is fixed - a watching build keeps running meanwhile.
     compiler.hooks.thisCompilation.tap(PLUGIN_NAME, (compilation) => {
-      const report = configReportOf(settings.lookup)
+      const report = createConfigReport(settings.lookup)
 
       if (report) {
         compilation.errors.push(
@@ -306,10 +306,10 @@ export class HxWebpackPlugin {
 
     // Validation and the meta manifest share the package's own TypeScript projects
     // and the compiled sources, built once per settings and reused across rebuilds.
-    const sessionOf = (): ISession => {
+    const getSession = (): ISession => {
       if (!session) {
         const compiled = new CompiledAssets()
-        const typeHosts = this.validate || metaFile ? packageTypeHosts(context, settings) : []
+        const typeHosts = this.validate || metaFile ? createPackageTypeHosts(context, settings) : []
 
         session = {
           compiled,
@@ -329,8 +329,8 @@ export class HxWebpackPlugin {
 
     const customJsonName = typeof this.emitJson === "function" ? this.emitJson : undefined
 
-    const jsonName = (file: IAssetFile): string =>
-      toPosix(customJsonName ? customJsonName(file) : defaultJsonAssetName(context, file))
+    const formatJsonName = (file: IAssetFile): string =>
+      toPosix(customJsonName ? customJsonName(file) : formatDefaultJsonAssetName(context, file))
 
     const classPrefix = derivePackageClassPrefix(context)
     const emittedClassNames = {} as Record<Kind, string>
@@ -356,7 +356,7 @@ export class HxWebpackPlugin {
       compilation.hooks.processAssets.tapPromise(
         { name: PLUGIN_NAME, stage: webpack.Compilation.PROCESS_ASSETS_STAGE_ADDITIONAL },
         async () => {
-          const { compiled, validation, meta } = sessionOf()
+          const { compiled, validation, meta } = getSession()
           const sources = [...assets.values()].map((entry) => entry.asset)
           const failed = new Set<string>()
           const byKind = {} as Record<Kind, IAssetFile[]>
@@ -372,9 +372,9 @@ export class HxWebpackPlugin {
 
             if (emitDefinitionJson) {
               try {
-                const definition = JSON.stringify(await compiled.definition(asset))
+                const definition = JSON.stringify(await compiled.compileDefinition(asset))
 
-                compilation.emitAsset(jsonName(asset), new webpack.sources.RawSource(definition))
+                compilation.emitAsset(formatJsonName(asset), new webpack.sources.RawSource(definition))
               } catch (error) {
                 failed.add(asset.absPath)
                 compilation.errors.push(emitFailure(asset.absPath, (error as Error).message))
@@ -395,7 +395,7 @@ export class HxWebpackPlugin {
           }
 
           if (validation) {
-            for (const report of await validation.reports(sources)) {
+            for (const report of await validation.collectReports(sources)) {
               const error = new HeleonixWebpackPluginError(Errors.validation, report.text) as unknown as WebpackError
 
               if (report.level === "error") {
@@ -417,16 +417,16 @@ export class HxWebpackPlugin {
 
           for (const kind of this.kinds) {
             const dsFile = dsFileNames[kind]
-            const content = generateDefinitionSource(kind, emittedClassNames[kind], byKind[kind], {
+            const content = generateDefinitionSource(emittedClassNames[kind], byKind[kind], {
               loading: this.loading,
               chunkName: this.chunkName,
               importAttributes: ds.jsonImportAttributes,
-              request: (file) => relativeRequest(dsFile, jsonName(file)),
+              request: (file) => resolveRelativeRequest(dsFile, formatJsonName(file)),
             })
 
             compilation.emitAsset(dsFile, new webpack.sources.RawSource(content), assetInfo)
             compilation.emitAsset(
-              declarationFileName(dsFile),
+              toDeclarationFileName(dsFile),
               new webpack.sources.RawSource(generateDefinitionSourceDeclaration(kind, emittedClassNames[kind])),
             )
           }
@@ -438,20 +438,20 @@ export class HxWebpackPlugin {
               .map(
                 (kind) =>
                   `export { ${emittedClassNames[kind]} } from ${JSON.stringify(
-                    relativeRequest(barrelFileName, dsFileNames[kind]),
+                    resolveRelativeRequest(barrelFileName, dsFileNames[kind]),
                   )}`,
               )
               .join("\n")}\n`
 
             compilation.emitAsset(barrelFileName, new webpack.sources.RawSource(exports), assetInfo)
-            compilation.emitAsset(declarationFileName(barrelFileName), new webpack.sources.RawSource(exports))
+            compilation.emitAsset(toDeclarationFileName(barrelFileName), new webpack.sources.RawSource(exports))
           }
         },
       )
     })
   }
 
-  private settingsOf(context: string): IHxBuildSettings {
+  private resolveSettings(context: string): IHxBuildSettings {
     return resolveBuildSettings(context, {
       include: this.options.include,
       exclude: this.options.exclude,
@@ -465,18 +465,18 @@ function toPosix(filePath: string): string {
   return filePath.replace(/\\/g, "/")
 }
 
-function defaultJsonAssetName(context: string, file: IAssetFile): string {
+function formatDefaultJsonAssetName(context: string, file: IAssetFile): string {
   const relative = path.relative(context, file.absPath)
   const withinContext = !path.isAbsolute(relative) && !relative.startsWith("..")
 
   return `${toPosix(withinContext ? relative : path.basename(file.absPath))}.json`
 }
 
-function declarationFileName(jsFileName: string): string {
+function toDeclarationFileName(jsFileName: string): string {
   return jsFileName.endsWith(".js") ? `${jsFileName.slice(0, -3)}.d.ts` : `${jsFileName}.d.ts`
 }
 
-function relativeRequest(fromFile: string, toFile: string): string {
+function resolveRelativeRequest(fromFile: string, toFile: string): string {
   const fromDir = path.posix.dirname(fromFile)
   const relative = path.posix.relative(fromDir === "." ? "" : fromDir, toFile)
 

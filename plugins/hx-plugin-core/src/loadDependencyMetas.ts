@@ -27,7 +27,7 @@ export function loadDependencyMetas(contextDir: string): IMetaDocument[] {
 
     const manifest = readJson(path.join(packageDir, "package.json")) as { exports?: unknown } | undefined
 
-    for (const target of metaTargets(manifest?.exports)) {
+    for (const target of collectMetaTargets(manifest?.exports)) {
       const meta = readJson(path.resolve(packageDir, target)) as IMetaDocument | undefined
 
       if (meta && typeof meta === "object" && typeof meta.schemaVersion === "number") {
@@ -39,7 +39,7 @@ export function loadDependencyMetas(contextDir: string): IMetaDocument[] {
   return result
 }
 
-function metaTargets(exports: unknown, found: Set<string> = new Set()): Set<string> {
+function collectMetaTargets(exports: unknown, found: Set<string> = new Set()): Set<string> {
   if (!exports || typeof exports !== "object" || Array.isArray(exports)) {
     return found
   }
@@ -48,7 +48,7 @@ function metaTargets(exports: unknown, found: Set<string> = new Set()): Set<stri
     if (key === META_CONDITION && typeof value === "string") {
       found.add(value)
     } else {
-      metaTargets(value, found)
+      collectMetaTargets(value, found)
     }
   }
 

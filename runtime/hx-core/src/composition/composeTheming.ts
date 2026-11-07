@@ -8,7 +8,7 @@ import { createDefinitionLoader } from "./createDefinitionLoader"
 
 export function composeTheming(
   bootstrap: IApplicationBootstrap,
-  deps: { dimensions: IDimensionProvider; runtime: ApplicationRuntime; clearables: ClearableCollection },
+  deps: { name: string; dimensions: IDimensionProvider; runtime: ApplicationRuntime; clearables: ClearableCollection },
 ): ThemeManager | undefined {
   const section = bootstrap.themeDefinition ?? (bootstrap.styleDefinition ? { sources: [] } : undefined)
 
@@ -20,5 +20,5 @@ export function composeTheming(
 
   deps.clearables.add(loader)
 
-  return new ThemeManager(loader, () => deps.runtime.themeDriver)
+  return deps.clearables.add(new ThemeManager(deps.name, loader, () => deps.runtime.themeDriver))
 }

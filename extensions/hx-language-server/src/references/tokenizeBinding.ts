@@ -35,7 +35,7 @@ export function tokenizeBinding(expression: string): IBindingToken[] {
 
   // A component-qualified state ref carries the component name before the first
   // ':' within the source segment (before any converter pipe).
-  const sourceEnd = indexOrEnd(expression, CONVERTER_PIPE)
+  const sourceEnd = findIndexOrEnd(expression, CONVERTER_PIPE)
   let componentPrefix = !refKind && expression.slice(0, sourceEnd).includes(COMPONENT_PROPERTY_SEPARATOR)
 
   let inConverter = false
@@ -78,7 +78,7 @@ export function tokenizeBinding(expression: string): IBindingToken[] {
         j++
       }
 
-      tokens.push({ kind: identifierKind(inConverter, refKind, componentPrefix), start: i, length: j - i })
+      tokens.push({ kind: classifyIdentifier(inConverter, refKind, componentPrefix), start: i, length: j - i })
       i = j
       continue
     }
@@ -89,7 +89,7 @@ export function tokenizeBinding(expression: string): IBindingToken[] {
   return tokens
 }
 
-function identifierKind(
+function classifyIdentifier(
   inConverter: boolean,
   refKind: ReferenceType | undefined,
   componentPrefix: boolean,
@@ -105,7 +105,7 @@ function identifierKind(
   return componentPrefix ? "componentName" : "stateName"
 }
 
-function indexOrEnd(text: string, char: string): number {
+function findIndexOrEnd(text: string, char: string): number {
   const index = text.indexOf(char)
   return index === -1 ? text.length : index
 }

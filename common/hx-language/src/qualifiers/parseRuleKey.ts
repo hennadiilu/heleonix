@@ -30,7 +30,7 @@ function parseSegment(segment: string): IQualifierUsage {
       continue
     }
 
-    const colon = topLevelIndexOf(arg, ":")
+    const colon = findTopLevelIndex(arg, ":")
     const argName = colon > 0 ? arg.slice(0, colon).trim() : ""
 
     if (colon > 0 && IDENTIFIER.test(argName)) {
@@ -107,7 +107,7 @@ function splitTopLevel(input: string, separator: string): string[] {
   return result
 }
 
-function topLevelIndexOf(input: string, target: string): number {
+function findTopLevelIndex(input: string, target: string): number {
   let depth = 0
   let quote = ""
 

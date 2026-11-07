@@ -12,7 +12,7 @@ describe("AnalyzerHost styling bridge", () => {
 
     host.addMeta({
       schemaVersion: 1,
-      themeTokens: { "Brand.accent": "#7c3aed" },
+      themes: [{ name: "Theme", dimension: {}, tokens: { "Brand.accent": "#7c3aed" } }],
       qualifiers: [{ name: "If", args: [] }],
     })
 

@@ -11,7 +11,7 @@ interface Deferrals {
   frames: (() => void)[]
 }
 
-const withWindowStub = (run: (stub: Deferrals) => void): void => {
+const runWithWindowStub = (run: (stub: Deferrals) => void): void => {
   const tasks: (() => void)[] = []
   const frames: (() => void)[] = []
   const globals = globalThis as unknown as { window?: WindowStub }
@@ -31,7 +31,7 @@ const withWindowStub = (run: (stub: Deferrals) => void): void => {
 
 describe("WebScheduler", () => {
   it("then coalesces compute jobs into one microtask flush", () => {
-    withWindowStub(({ tasks, frames }) => {
+    runWithWindowStub(({ tasks, frames }) => {
       const scheduler = new WebScheduler()
       const log: string[] = []
 
@@ -48,7 +48,7 @@ describe("WebScheduler", () => {
   })
 
   it("then coalesces commit jobs into one animation frame, deduplicating a repeated job", () => {
-    withWindowStub(({ tasks, frames }) => {
+    runWithWindowStub(({ tasks, frames }) => {
       const scheduler = new WebScheduler()
       const log: string[] = []
       const job = (): void => void log.push("write")
@@ -65,7 +65,7 @@ describe("WebScheduler", () => {
   })
 
   it("then flushes style writes and property writes in the same frame", () => {
-    withWindowStub(({ frames }) => {
+    runWithWindowStub(({ frames }) => {
       const scheduler = new WebScheduler()
       const log: string[] = []
 
@@ -80,7 +80,7 @@ describe("WebScheduler", () => {
   })
 
   it("then keeps the two phases independent", () => {
-    withWindowStub(({ tasks, frames }) => {
+    runWithWindowStub(({ tasks, frames }) => {
       const scheduler = new WebScheduler()
       const log: string[] = []
 
@@ -99,7 +99,7 @@ describe("WebScheduler", () => {
   })
 
   it("then schedules a fresh flush for jobs queued after the previous one drained", () => {
-    withWindowStub(({ tasks }) => {
+    runWithWindowStub(({ tasks }) => {
       const scheduler = new WebScheduler()
       const log: string[] = []
 
@@ -115,7 +115,7 @@ describe("WebScheduler", () => {
   })
 
   it("then reports a throwing job and still runs the jobs queued behind it", () => {
-    withWindowStub(({ tasks }) => {
+    runWithWindowStub(({ tasks }) => {
       const errors: HeleonixError[] = []
       const scheduler = new WebScheduler((error) => errors.push(error))
       const log: string[] = []
@@ -138,7 +138,7 @@ describe("WebScheduler", () => {
     const log: string[] = []
     let flushFrame: (() => void) | undefined
 
-    withWindowStub(({ frames }) => {
+    runWithWindowStub(({ frames }) => {
       const scheduler = new WebScheduler((error) => errors.push(error))
 
       scheduler.scheduleCommit(() => Promise.reject(new Error("async boom")))
@@ -157,7 +157,7 @@ describe("WebScheduler", () => {
   })
 
   it("then drops queued jobs on clear, so teardown work never flushes into a torn-down host", () => {
-    withWindowStub(({ tasks, frames }) => {
+    runWithWindowStub(({ tasks, frames }) => {
       const scheduler = new WebScheduler()
       const log: string[] = []
 
@@ -173,8 +173,84 @@ describe("WebScheduler", () => {
     })
   })
 
+  it("then holds commit jobs while a hold is open, flushing them all in one frame once the last is released", () => {
+    runWithWindowStub(({ frames }) => {
+      const scheduler = new WebScheduler()
+      const log: string[] = []
+      const outer = scheduler.hold()
+      const inner = scheduler.hold()
+
+      scheduler.scheduleCommit(() => void log.push("theme"))
+      scheduler.scheduleCommit(() => void log.push("style"))
+
+      expect(frames.length).toBe(0)
+
+      inner.dispose()
+      inner.dispose()
+      expect(frames.length).toBe(0)
+
+      outer.dispose()
+      expect(frames.length).toBe(1)
+
+      frames[0]()
+      expect(log).toEqual(["theme", "style"])
+    })
+  })
+
+  it("then keeps the queue held when a frame requested before the hold arrives during it", () => {
+    runWithWindowStub(({ frames }) => {
+      const scheduler = new WebScheduler()
+      const log: string[] = []
+
+      scheduler.scheduleCommit(() => void log.push("before"))
+
+      const hold = scheduler.hold()
+
+      scheduler.scheduleCommit(() => void log.push("during"))
+      frames[0]()
+      expect(log).toEqual([])
+
+      hold.dispose()
+      expect(frames.length).toBe(2)
+
+      frames[1]()
+      expect(log).toEqual(["before", "during"])
+    })
+  })
+
+  it("then leaves the compute phase running while commits are held", () => {
+    runWithWindowStub(({ tasks }) => {
+      const scheduler = new WebScheduler()
+      const log: string[] = []
+
+      scheduler.hold()
+      scheduler.scheduleCompute(() => void log.push("compute"))
+
+      tasks[0]()
+      expect(log).toEqual(["compute"])
+    })
+  })
+
+  it("then lets a hold taken before a clear release nothing after it", () => {
+    runWithWindowStub(({ frames }) => {
+      const scheduler = new WebScheduler()
+      const stale = scheduler.hold()
+
+      scheduler.clear()
+
+      const current = scheduler.hold()
+
+      scheduler.scheduleCommit(() => {})
+      stale.dispose()
+      expect(frames.length).toBe(0)
+
+      current.dispose()
+      expect(frames.length).toBe(1)
+    })
+  })
+
   it("then stays usable after clear, so a restarted application schedules normally", () => {
-    withWindowStub(({ frames }) => {
+    runWithWindowStub(({ frames }) => {
       const scheduler = new WebScheduler()
       const log: string[] = []
 

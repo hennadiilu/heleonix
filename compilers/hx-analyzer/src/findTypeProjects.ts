@@ -28,17 +28,17 @@ export function findTypeProjects(
   }
 
   if (globs.length > 0) {
-    for (const file of jsonFiles(root, excludeDirs)) {
+    for (const file of collectJsonFiles(root, excludeDirs)) {
       if (globs.some((glob) => glob.test(path.relative(root, file).split(path.sep).join("/")))) {
         found.add(file)
       }
     }
   }
 
-  return [...found].sort((a, b) => depthOf(a) - depthOf(b) || a.localeCompare(b))
+  return [...found].sort((a, b) => computeDepth(a) - computeDepth(b) || a.localeCompare(b))
 }
 
-function jsonFiles(dir: string, excludeDirs: ReadonlySet<string>, result: string[] = []): string[] {
+function collectJsonFiles(dir: string, excludeDirs: ReadonlySet<string>, result: string[] = []): string[] {
   let entries: fs.Dirent[]
 
   try {
@@ -55,7 +55,7 @@ function jsonFiles(dir: string, excludeDirs: ReadonlySet<string>, result: string
     const full = path.join(dir, entry.name)
 
     if (entry.isDirectory()) {
-      jsonFiles(full, excludeDirs, result)
+      collectJsonFiles(full, excludeDirs, result)
     } else if (entry.name.endsWith(".json")) {
       result.push(full)
     }
@@ -72,6 +72,6 @@ function isDirectory(target: string): boolean {
   }
 }
 
-function depthOf(file: string): number {
+function computeDepth(file: string): number {
   return path.resolve(file).split(path.sep).length
 }

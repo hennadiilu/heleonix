@@ -10,12 +10,12 @@ import { CompletionItem, Diagnostic, Hover, Position } from "vscode-languageserv
 import { TextDocument } from "vscode-languageserver-textdocument"
 import { ILanguageContext } from "../ILanguageContext"
 import { ILanguageService } from "../ILanguageService"
-import { referenceCompletion } from "../../references/referenceCompletion"
-import { entryKeyCompletion } from "../jsonc/entryKeyCompletion"
-import { entryKeyHover } from "../jsonc/entryKeyHover"
-import { frontmatterCompletion } from "../jsonc/frontmatterCompletion"
+import { completeEntryReference } from "../../references/completeEntryReference"
+import { completeEntryKey } from "../jsonc/completeEntryKey"
+import { hoverEntryKey } from "../jsonc/hoverEntryKey"
+import { completeFrontmatter } from "../jsonc/completeFrontmatter"
 import { diagnoseDictionary } from "./dictionaryDiagnostics"
-import { parameterCompletion } from "./parameterCompletion"
+import { completeParameter } from "./completeParameter"
 
 export class DictionaryLanguageService implements ILanguageService {
   public readonly kind: Kind = "dictionary"
@@ -29,26 +29,26 @@ export class DictionaryLanguageService implements ILanguageService {
     COMPONENT_PROPERTY_SEPARATOR,
   ]
 
-  public diagnostics(doc: TextDocument, context: ILanguageContext): Diagnostic[] {
+  public diagnose(doc: TextDocument, context: ILanguageContext): Diagnostic[] {
     return diagnoseDictionary(doc, context.index, context.unknownReferenceSeverity, context.unusedEntrySeverity)
   }
 
-  public completion(doc: TextDocument, position: Position, context: ILanguageContext): CompletionItem[] {
+  public complete(doc: TextDocument, position: Position, context: ILanguageContext): CompletionItem[] {
     const offset = doc.offsetAt(position)
     const text = doc.getText()
     const before = text.slice(0, offset)
     const line = before.slice(before.lastIndexOf("\n") + 1)
 
     return (
-      frontmatterCompletion(doc, offset, text, line) ??
-      referenceCompletion(doc, offset, line, context.index) ??
-      parameterCompletion(doc, position, context.index) ??
-      entryKeyCompletion(doc, position, "dictionary", context.index) ??
+      completeFrontmatter(doc, offset, text, line) ??
+      completeEntryReference(doc, offset, line, context.index) ??
+      completeParameter(doc, position, context.index) ??
+      completeEntryKey(doc, position, "dictionary", context.index) ??
       []
     )
   }
 
   public hover(doc: TextDocument, position: Position, context: ILanguageContext): Hover | null {
-    return entryKeyHover(doc, position, "dictionary", context.index)
+    return hoverEntryKey(doc, position, "dictionary", context.index)
   }
 }

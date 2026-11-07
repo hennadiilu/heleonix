@@ -1,3 +1,5 @@
+import { Errors } from "@heleonix/hx-core"
+import type { HeleonixError } from "@heleonix/hx-core"
 import { WebAppHost } from "@heleonix/hx-platform-web"
 
 class FakeStyle {
@@ -12,29 +14,51 @@ class FakeStyle {
   }
 }
 
-class FakeElement {
+class FakeNode {
+  public textContent: string | null = null
+
+  public parent: FakeElement | undefined
+
+  public remove(): void {
+    this.parent?.children.splice(this.parent.children.indexOf(this), 1)
+
+    this.parent = undefined
+  }
+}
+
+class FakeElement extends FakeNode {
   public readonly style = new FakeStyle()
 
-  public appendChild(): void {}
+  public readonly children: FakeNode[] = []
+
+  public appendChild(child: FakeNode): void {
+    child.parent = this
+
+    this.children.push(child)
+  }
 }
 
 const globals = globalThis as unknown as { document?: unknown }
 
 const asRoot = (element: FakeElement): HTMLElement => element as unknown as HTMLElement
 
+const isNoRootHost = (error: unknown): boolean => (error as HeleonixError).code === Errors.noRootHost.code
+
 describe("WebAppHost", () => {
   let documentElement: FakeElement
+  let head: FakeElement
 
   beforeEach(() => {
     documentElement = new FakeElement()
-    globals.document = { documentElement }
+    head = new FakeElement()
+    globals.document = { documentElement, head, createElement: () => new FakeNode() }
   })
 
   afterEach(() => {
     delete globals.document
   })
 
-  it("then publishes a variable on the root host once it is known", () => {
+  it("then publishes a variable on the root host", () => {
     const host = new WebAppHost()
     const root = new FakeElement()
 
@@ -45,47 +69,65 @@ describe("WebAppHost", () => {
     expect(documentElement.style.props.size).toBe(0)
   })
 
-  it("then re-homes a variable published before the root is known under the root", () => {
-    const host = new WebAppHost()
-    const root = new FakeElement()
-
-    host.publishVariable("--hx-a", "1")
-    host.setRoot(asRoot(root))
-
-    expect(root.style.props.get("--hx-a")).toBe("1")
-    expect(documentElement.style.props.size).toBe(0)
-  })
-
-  it("then removes on clear the variables it published on the root", () => {
+  it("then unpublishes a variable from the root host", () => {
     const host = new WebAppHost()
     const root = new FakeElement()
 
     host.setRoot(asRoot(root))
     host.publishVariable("--hx-a", "1")
-    host.clear()
+    host.unpublishVariable("--hx-a")
 
     expect(root.style.props.size).toBe(0)
   })
 
-  it("then removes on clear a variable that never got a root, so a headless application leaves nothing on the document", () => {
+  it("then writes a sheet into the root host once it has content", () => {
     const host = new WebAppHost()
+    const root = new FakeElement()
 
-    host.publishVariable("--hx-a", "1")
-    host.clear()
+    host.setRoot(asRoot(root))
 
-    expect(documentElement.style.props.size).toBe(0)
+    const sheet = host.createSheet()
+
+    expect(root.children.length).toBe(0)
+
+    sheet.textContent = "a {}"
+
+    expect(root.children.map((child) => child.textContent)).toEqual(["a {}"])
+    expect(head.children.length).toBe(0)
   })
 
-  it("then re-homes a variable published between runs under the next run's root, so a late write does not stay on the document", () => {
+  it("then removes on clear the variables and sheets it published on the root", () => {
     const host = new WebAppHost()
-    const next = new FakeElement()
+    const root = new FakeElement()
 
-    host.setRoot(asRoot(new FakeElement()))
-    host.clear()
+    host.setRoot(asRoot(root))
     host.publishVariable("--hx-a", "1")
-    host.setRoot(asRoot(next))
+    host.createSheet().textContent = "a {}"
+    host.clear()
 
-    expect(next.style.props.get("--hx-a")).toBe("1")
+    expect(root.style.props.size).toBe(0)
+    expect(root.children.length).toBe(0)
+  })
+
+  it("then refuses a write before the root host is known, so nothing lands on the document", () => {
+    const host = new WebAppHost()
+    const sheet = host.createSheet()
+
+    expect(() => host.publishVariable("--hx-a", "1")).toThrowMatching(isNoRootHost)
+    expect(() => (sheet.textContent = "a {}")).toThrowMatching(isNoRootHost)
+    expect(documentElement.style.props.size).toBe(0)
+    expect(head.children.length).toBe(0)
+  })
+
+  it("then refuses a write after clear, so a late write between runs does not land on the document", () => {
+    const host = new WebAppHost()
+    const root = new FakeElement()
+
+    host.setRoot(asRoot(root))
+    host.clear()
+
+    expect(() => host.publishVariable("--hx-a", "1")).toThrowMatching(isNoRootHost)
+    expect(root.style.props.size).toBe(0)
     expect(documentElement.style.props.size).toBe(0)
   })
 })

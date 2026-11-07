@@ -1,5 +1,6 @@
-import { EventEmitter } from "../common/EventEmitter"
+import { AsyncEventEmitter } from "../common/AsyncEventEmitter"
 import { IEventEmitter } from "../common/IEventEmitter"
+import type { MaybePromise } from "../common/MaybePromise"
 import { IDimension, IDimensionDefinition, stringifyDimension } from "@heleonix/hx-language"
 import { HeleonixError } from "../errors/HeleonixError"
 import { Errors } from "../errors/Errors"
@@ -8,7 +9,7 @@ import type { IDimensionManager } from "./IDimensionManager"
 export class DimensionManager implements IDimensionManager {
   public readonly definitions: readonly IDimensionDefinition[]
 
-  private readonly changedEmitter = new EventEmitter<(dimension: IDimension) => void>()
+  private readonly changedEmitter = new AsyncEventEmitter<(dimension: IDimension) => MaybePromise<void>>()
 
   private _current: IDimension = {}
 
@@ -28,22 +29,22 @@ export class DimensionManager implements IDimensionManager {
     return this._currentKey
   }
 
-  public get changed(): IEventEmitter<(dimension: IDimension) => void> {
+  public get changed(): IEventEmitter<(dimension: IDimension) => MaybePromise<void>> {
     return this.changedEmitter
   }
 
-  public update(diff: IDimension): void {
+  public update(diff: IDimension): Promise<void> {
     this.validate(diff)
 
     if (!this.hasChanges(diff)) {
-      return
+      return Promise.resolve()
     }
 
     this._current = { ...this._current, ...diff }
 
     this._currentKey = stringifyDimension(this.current, this.definitions)
 
-    this.changedEmitter.emit(this.current)
+    return this.changedEmitter.emit(this.current)
   }
 
   private validate(diff: IDimension): void {

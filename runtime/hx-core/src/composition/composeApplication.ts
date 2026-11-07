@@ -2,6 +2,7 @@ import type { IApplicationBootstrap } from "../IApplicationBootstrap"
 import type { IApplicationGraph } from "./IApplicationGraph"
 import { StateManager } from "../state/StateManager"
 import { DimensionManager } from "../dimensions/DimensionManager"
+import { DefinitionLoader } from "../definitions/DefinitionLoader"
 import { ClearableCollection } from "./ClearableCollection"
 import { composeBindings } from "./composeBindings"
 import { composeServices } from "./composeServices"
@@ -10,7 +11,7 @@ import { composeTheming } from "./composeTheming"
 import { composeStyling } from "./composeStyling"
 import { composeComponents } from "./composeComponents"
 
-export function composeApplication(bootstrap: IApplicationBootstrap): IApplicationGraph {
+export function composeApplication(name: string, bootstrap: IApplicationBootstrap): IApplicationGraph {
   const clearables = new ClearableCollection()
 
   const state = clearables.add(new StateManager())
@@ -25,11 +26,15 @@ export function composeApplication(bootstrap: IApplicationBootstrap): IApplicati
 
   const actions = composeActions(bootstrap, { configs, dictionaries, services, dimensions, clearables })
 
-  const themes = composeTheming(bootstrap, { dimensions, runtime, clearables })
+  const isHeadless = bootstrap.componentDefinition === undefined
 
-  const styles = composeStyling(bootstrap, { dimensions, state, evaluator, runtime, themes, clearables })
+  const themes = isHeadless ? undefined : composeTheming(bootstrap, { name, dimensions, runtime, clearables })
 
-  const { components, componentContext, isHeadless } = composeComponents(bootstrap, {
+  const styles = isHeadless
+    ? undefined
+    : composeStyling(bootstrap, { dimensions, state, evaluator, runtime, themes, clearables })
+
+  const { components, componentContext } = composeComponents(bootstrap, {
     runtime,
     dimensions,
     state,
@@ -41,6 +46,8 @@ export function composeApplication(bootstrap: IApplicationBootstrap): IApplicati
     styles,
     clearables,
   })
+
+  const ordered = clearables.getOrdered()
 
   return {
     runtime,
@@ -56,6 +63,8 @@ export function composeApplication(bootstrap: IApplicationBootstrap): IApplicati
     themes,
     styles,
     isHeadless,
-    clearables: clearables.getOrdered(),
+    clearables: ordered,
+    // Every definition loader is clearable, so the clearables already list them all.
+    loaders: ordered.filter((clearable) => clearable instanceof DefinitionLoader),
   }
 }

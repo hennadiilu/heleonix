@@ -7,7 +7,7 @@ const EMPTY_COMPONENTS: readonly Component[] = Object.freeze([])
 
 const ANONYMOUS_KEY_MARKER = "#"
 
-function nextChildKey(usage: IComponentUsage, counters: Map<string, number>): string {
+function generateChildKey(usage: IComponentUsage, counters: Map<string, number>): string {
   if (usage.name !== undefined) {
     return `${usage.tag}_${usage.name}`
   }
@@ -39,6 +39,8 @@ export abstract class Component<
 
   private _owner: Component | undefined
 
+  private _isDestroyed = false
+
   public constructor(protected readonly context: IComponentContext) {}
 
   public get fqName(): string {
@@ -67,6 +69,12 @@ export abstract class Component<
 
   public get children(): readonly Component[] {
     return this._children ?? EMPTY_COMPONENTS
+  }
+
+  // Async work a component resumes after it was destroyed - a stop landing in
+  // the middle of an update - checks this, so it binds nothing into the next run.
+  protected get isDestroyed(): boolean {
+    return this._isDestroyed
   }
 
   protected get ownHost(): PlatformComponent | undefined {
@@ -137,6 +145,8 @@ export abstract class Component<
   public unmount(): void {}
 
   public destroy(): void {
+    this._isDestroyed = true
+
     this.destroyChildren()
 
     this._owner = undefined
@@ -192,7 +202,7 @@ export abstract class Component<
     for (let i = 0; i < previous.length; i++) {
       const child = previous[i]
 
-      oldByKey.set(nextChildKey(child.usage, oldCounters), child)
+      oldByKey.set(generateChildKey(child.usage, oldCounters), child)
       oldIndexes.set(child, i)
     }
 
@@ -200,15 +210,17 @@ export abstract class Component<
     const reconciled: Component[] = []
 
     for (const newUsage of newUsages ?? []) {
-      const key = nextChildKey(newUsage, newCounters)
+      const key = generateChildKey(newUsage, newCounters)
       const existing = oldByKey.get(key)
 
       if (existing) {
         oldByKey.delete(key)
 
-        await this.context.components.update(existing, newUsage)
+        const kept = await this.context.components.update(existing, newUsage)
 
-        reconciled.push(existing)
+        kept._owner = this
+
+        reconciled.push(kept)
       } else {
         const built = await this.context.components.build(newUsage, parent, scopedParent, platformParent)
 
@@ -236,7 +248,7 @@ export abstract class Component<
       return
     }
 
-    let anchor = this.anchorAfter(children.length)
+    let anchor = this.findAnchorAfter(children.length)
     let settledOldIndex = Number.MAX_SAFE_INTEGER
 
     for (let i = children.length - 1; i >= 0; i--) {
@@ -253,7 +265,7 @@ export abstract class Component<
     }
   }
 
-  private anchorAfter(index: number): PlatformComponent | undefined {
+  private findAnchorAfter(index: number): PlatformComponent | undefined {
     const children = this.children
 
     for (let i = index; i < children.length; i++) {
@@ -276,7 +288,7 @@ export abstract class Component<
 
     const ownIndex = owner._children?.indexOf(this) ?? -1
 
-    return ownIndex < 0 ? undefined : owner.anchorAfter(ownIndex + 1)
+    return ownIndex < 0 ? undefined : owner.findAnchorAfter(ownIndex + 1)
   }
 
   private destroyChildren(): void {

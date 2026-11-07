@@ -22,9 +22,9 @@ export class WebApplicationRuntime extends ApplicationRuntime {
 
   private readonly webComponentDriver = new WebComponentDriver(this.host)
 
-  private readonly webThemeDriver = new WebThemeDriver(this.host)
-
   private readonly webScheduler = new WebScheduler()
+
+  private readonly webThemeDriver = new WebThemeDriver(this.host, this.webScheduler)
 
   private webStyleDriver: WebStyleDriver | undefined
 

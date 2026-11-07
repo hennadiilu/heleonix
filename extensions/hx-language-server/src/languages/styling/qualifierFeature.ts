@@ -3,6 +3,7 @@ import { TextDocument } from "vscode-languageserver-textdocument"
 import type { IComponentInfo } from "@heleonix/hx-analyzer"
 import { NATIVE_QUALIFIERS } from "@heleonix/hx-language"
 import type { IQualifierArg, IQualifierDefinition, QualifierRefKind } from "@heleonix/hx-language"
+import { createReplaceRange } from "../../lsp/createReplaceRange"
 
 const NAME = /@hx-([A-Za-z-]*)$/
 const CALL = /@hx-([A-Za-z][A-Za-z-]*)\(([^)]*)$/
@@ -27,7 +28,7 @@ export function completeQualifier(
   componentName: string,
   controlNames: ReadonlyMap<string, readonly string[]>,
 ): CompletionItem[] | undefined {
-  const context = contextAt(doc.getText(), offset)
+  const context = findContextAt(doc.getText(), offset)
 
   if (!context) {
     return undefined
@@ -36,7 +37,7 @@ export function completeQualifier(
   if (context.kind === "name") {
     return qualifiers
       .filter((q) => !NATIVE_QUALIFIERS.has(q.name))
-      .map((q) => nameItem(pascalToKebab(q.name), replacing(doc, offset, context.partial)))
+      .map((q) => createNameItem(pascalToKebab(q.name), createReplaceRange(doc, offset, context.partial.length)))
   }
 
   // `@hx-style(for: ...)` scope paths route to the component's control tree even
@@ -54,14 +55,19 @@ export function completeQualifier(
 
   if (context.kind === "arg-name") {
     return qualifier.args.map((arg) =>
-      item(arg.name, CompletionItemKind.Property, replacing(doc, offset, context.partial), signature(arg)),
+      createItem(
+        arg.name,
+        CompletionItemKind.Property,
+        createReplaceRange(doc, offset, context.partial.length),
+        formatSignature(arg),
+      ),
     )
   }
 
-  return argValues(doc, offset, context, qualifier, components, componentName)
+  return completeArgValue(doc, offset, context, qualifier, components, componentName)
 }
 
-function argValues(
+function completeArgValue(
   doc: TextDocument,
   offset: number,
   context: { arg: string; inBrace: boolean; inner: string },
@@ -76,16 +82,16 @@ function argValues(
   }
 
   if (arg.kind === "enum" && arg.enumValues && (context.inner === "" || context.inner.startsWith("'"))) {
-    const range = replacing(doc, offset, context.inner)
+    const range = createReplaceRange(doc, offset, context.inner.length)
 
-    return arg.enumValues.map((value) => item(`'${value}'`, CompletionItemKind.EnumMember, range))
+    return arg.enumValues.map((value) => createItem(`'${value}'`, CompletionItemKind.EnumMember, range))
   }
 
   if ((arg.refKind === "property" || arg.refKind === "event") && (context.inner === "" || BARE.test(context.inner))) {
     const members = components.find((c) => c.name === componentName)?.members ?? []
-    const range = replacing(doc, offset, context.inner)
+    const range = createReplaceRange(doc, offset, context.inner.length)
 
-    return members.map((member) => item(member.name, CompletionItemKind.Field, range, member.docs))
+    return members.map((member) => createItem(member.name, CompletionItemKind.Field, range, member.docs))
   }
 
   return []
@@ -99,9 +105,11 @@ function completeScopePath(
 ): CompletionItem[] {
   const lastDot = inner.lastIndexOf(".")
   const partial = lastDot >= 0 ? inner.slice(lastDot + 1) : inner
-  const range = replacing(doc, offset, partial)
+  const range = createReplaceRange(doc, offset, partial.length)
 
-  return controls.filter((name) => name.startsWith(partial)).map((name) => item(name, CompletionItemKind.Field, range))
+  return controls
+    .filter((name) => name.startsWith(partial))
+    .map((name) => createItem(name, CompletionItemKind.Field, range))
 }
 
 export function hoverQualifier(
@@ -109,7 +117,7 @@ export function hoverQualifier(
   offset: number,
   qualifiers: readonly IQualifierDefinition[],
 ): Hover | null {
-  const name = qualifierNameAt(doc.getText(), offset)
+  const name = readQualifierNameAt(doc.getText(), offset)
 
   if (name === undefined) {
     return null
@@ -121,7 +129,7 @@ export function hoverQualifier(
     return null
   }
 
-  const params = qualifier.args.map(argSignature).join(", ")
+  const params = qualifier.args.map(formatArgSignature).join(", ")
   const lines = ["```ts", `@hx-${pascalToKebab(qualifier.name)}(${params})`, "```"]
 
   for (const arg of qualifier.args) {
@@ -133,7 +141,7 @@ export function hoverQualifier(
   return { contents: { kind: MarkupKind.Markdown, value: lines.join("\n") } }
 }
 
-function qualifierNameAt(text: string, offset: number): string | undefined {
+function readQualifierNameAt(text: string, offset: number): string | undefined {
   let start = offset
 
   while (start > 0 && TOKEN_CHAR.test(text.charAt(start - 1))) {
@@ -151,11 +159,11 @@ function qualifierNameAt(text: string, offset: number): string | undefined {
   return match ? kebabToPascal(match[1]) : undefined
 }
 
-function argSignature(arg: IQualifierArg): string {
-  return `${arg.name}${arg.optional ? "?" : ""}: ${argType(arg)}`
+function formatArgSignature(arg: IQualifierArg): string {
+  return `${arg.name}${arg.optional ? "?" : ""}: ${formatArgType(arg)}`
 }
 
-function argType(arg: IQualifierArg): string {
+function formatArgType(arg: IQualifierArg): string {
   if (arg.refKind) {
     return REF_TYPE[arg.refKind]
   }
@@ -167,7 +175,7 @@ function argType(arg: IQualifierArg): string {
   return arg.kind
 }
 
-function contextAt(text: string, offset: number): Context | undefined {
+function findContextAt(text: string, offset: number): Context | undefined {
   const boundary = Math.max(
     text.lastIndexOf("\n", offset - 1),
     text.lastIndexOf("\r", offset - 1),
@@ -188,8 +196,8 @@ function contextAt(text: string, offset: number): Context | undefined {
   }
 
   const qualifier = kebabToPascal(call[1])
-  const lastArg = lastSegment(call[2])
-  const colon = topLevelIndexOf(lastArg, ":")
+  const lastArg = extractLastSegment(call[2])
+  const colon = findTopLevelIndex(lastArg, ":")
 
   if (colon < 0) {
     return { kind: "arg-name", qualifier, partial: lastArg.trim() }
@@ -207,11 +215,11 @@ function contextAt(text: string, offset: number): Context | undefined {
   }
 }
 
-function nameItem(label: string, range: Range): CompletionItem {
-  return item(label, CompletionItemKind.Keyword, range)
+function createNameItem(label: string, range: Range): CompletionItem {
+  return createItem(label, CompletionItemKind.Keyword, range)
 }
 
-function item(label: string, kind: CompletionItemKind, range: Range, documentation?: string): CompletionItem {
+function createItem(label: string, kind: CompletionItemKind, range: Range, documentation?: string): CompletionItem {
   const result: CompletionItem = { label, kind, filterText: label, textEdit: TextEdit.replace(range, label) }
 
   if (documentation) {
@@ -221,17 +229,13 @@ function item(label: string, kind: CompletionItemKind, range: Range, documentati
   return result
 }
 
-function signature(arg: IQualifierArg): string {
+function formatSignature(arg: IQualifierArg): string {
   const type = arg.kind === "enum" ? (arg.enumValues ?? []).map((value) => `'${value}'`).join(" | ") : arg.kind
 
   return `${arg.name}${arg.optional ? "?" : ""}: ${type}`
 }
 
-function replacing(doc: TextDocument, offset: number, partial: string): Range {
-  return Range.create(doc.positionAt(offset - partial.length), doc.positionAt(offset))
-}
-
-function lastSegment(args: string): string {
+function extractLastSegment(args: string): string {
   let depth = 0
   let quote = ""
   let start = 0
@@ -259,7 +263,7 @@ function lastSegment(args: string): string {
   return args.slice(start)
 }
 
-function topLevelIndexOf(text: string, target: string): number {
+function findTopLevelIndex(text: string, target: string): number {
   let depth = 0
   let quote = ""
 

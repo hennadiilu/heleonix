@@ -23,7 +23,7 @@ export class IfQualifier extends StyleQualifier<{
   public static readonly hxName = "If"
 
   public override build(usage: IQualifierUsage): StyleCondition {
-    return { gate: this.gateOf(usage) }
+    return { gate: this.computeGate(usage) }
   }
 
   public override async attach(
@@ -31,11 +31,11 @@ export class IfQualifier extends StyleQualifier<{
     scope: IBindingScope,
     effect: IStyleEffect,
   ): Promise<IDisposable> {
-    const attribute = `data-hx-${this.gateOf(usage)}`
-    const subject = this.sourceOf(usage.args["value"] ?? "")
+    const attribute = `data-hx-${this.computeGate(usage)}`
+    const subject = this.parseSource(usage.args["value"] ?? "")
     const negated = usage.args["is"] === undefined && usage.args["isNot"] !== undefined
     const comparand = usage.args["is"] ?? usage.args["isNot"]
-    const operand = comparand === undefined ? TRUTHY : this.sourceOf(comparand)
+    const operand = comparand === undefined ? TRUTHY : this.parseSource(comparand)
 
     let disposed = false
     let latest = 0
@@ -73,7 +73,7 @@ export class IfQualifier extends StyleQualifier<{
     }
   }
 
-  private gateOf(usage: IQualifierUsage): string {
+  private computeGate(usage: IQualifierUsage): string {
     let hash = 2166136261
     const content = stringifyQualifierUsage(usage)
 
@@ -88,7 +88,7 @@ export class IfQualifier extends StyleQualifier<{
   // Braces mark a binding source - a property, `{'member'}`, `{@Dict.key}`,
   // `{#Config.path}` or `{$Theme.token}`. Bare argument text is a literal: a
   // number or boolean as typed, anything else the raw text itself (`12px`).
-  private sourceOf(raw: string): IBindingExpression {
+  private parseSource(raw: string): IBindingExpression {
     if (raw.length >= 2 && raw.charAt(0) === "{" && raw.charAt(raw.length - 1) === "}") {
       return parseBindingExpression(raw.slice(1, -1))
     }

@@ -3,7 +3,7 @@ import { ComponentManager } from "../../src/components/ComponentManager"
 import type { StyleManager } from "../../src/styling/StyleManager"
 import type { Component, IComponentContext, IComponentManager } from "@heleonix/hx-core"
 import type { IComponentDefinition } from "@heleonix/hx-language"
-import { managerWith } from "../styling/styleManagerFakes"
+import { createStyleManager } from "../styling/styleManagerFakes"
 
 const emitter = { on: (): void => {}, off: (): void => {} }
 
@@ -29,8 +29,12 @@ class RecordingElement extends PlatformComponent {
   public override setContent(): void {}
 }
 
+class OtherElement extends RecordingElement {}
+
 function createStyles(): { styles: StyleManager; applied: jasmine.Spy; removed: jasmine.Spy } {
-  const styles = managerWith({ driver: { insertRule: () => {}, remove: () => {}, effectFor: () => ({}) as never } })
+  const styles = createStyleManager({
+    driver: { insertRule: () => {}, remove: () => {}, createEffect: () => ({}) as never },
+  })
   const apply = styles.apply.bind(styles)
   const remove = styles.remove.bind(styles)
 
@@ -65,18 +69,22 @@ function createContext(components: () => IComponentManager): IComponentContext {
     get components(): IComponentManager {
       return components()
     },
-    scheduler: { scheduleCompute: () => {}, scheduleCommit: () => {} },
+    scheduler: { scheduleCompute: () => {}, scheduleCommit: () => {}, hold: () => ({ dispose: () => {} }) },
   } as unknown as IComponentContext
 }
 
-function createManager(styles: StyleManager | undefined): ComponentManager {
-  const definition = { tag: "el", type: "RecordingElement" } as IComponentDefinition
-
+function createManager(
+  styles: StyleManager | undefined,
+  definition = { tag: "el", type: "RecordingElement" } as IComponentDefinition,
+): ComponentManager {
   const manager = new ComponentManager(
-    { loadDefinition: () => Promise.resolve(definition) } as never,
+    { loadDefinition: () => Promise.resolve({ ...definition }) } as never,
     { current: {} } as never,
     {} as never,
-    new Map<string, never>([["RecordingElement", RecordingElement as never]]),
+    new Map<string, never>([
+      ["RecordingElement", RecordingElement as never],
+      ["OtherElement", OtherElement as never],
+    ]),
     () => context,
     styles,
   )
@@ -111,6 +119,39 @@ describe("ComponentManager styling", () => {
 
     expect(removed).toHaveBeenCalledOnceWith(component)
     expect(RecordingElement.log).toEqual(["unmount", "unstyled", "destroy"])
+  })
+
+  it("then restyles a component once its update is done, keeping the instance", async () => {
+    const { styles, applied } = createStyles()
+    const manager = createManager(styles)
+
+    const component = await manager.build({ tag: "el" }, undefined, undefined, undefined)
+
+    RecordingElement.log = []
+
+    const updated = await manager.update(component, component.usage)
+
+    expect(updated).toBe(component)
+    expect(applied).toHaveBeenCalledTimes(2)
+    expect(RecordingElement.log).toEqual(["styled"])
+  })
+
+  it("then replaces an instance whose update resolves to another component, and styles the replacement", async () => {
+    const { styles, applied, removed } = createStyles()
+    const definition = { tag: "el", type: "RecordingElement" } as IComponentDefinition
+    const manager = createManager(styles, definition)
+
+    const component = await manager.build({ tag: "el" }, undefined, undefined, undefined)
+
+    RecordingElement.log = []
+    definition.type = "OtherElement"
+
+    const replacement = await manager.update(component, component.usage)
+
+    expect(replacement).toBeInstanceOf(OtherElement)
+    expect(removed).toHaveBeenCalledOnceWith(component)
+    expect(applied).toHaveBeenCalledWith(replacement)
+    expect(RecordingElement.log).toEqual(["unmount", "unstyled", "destroy", "styled", "mount"])
   })
 
   it("then builds and destroys components when the application bootstraps no styles", async () => {

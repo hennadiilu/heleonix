@@ -31,7 +31,7 @@ export function blankComments(source: string): string {
     } else if (ch === ")" && depth > 0) {
       depth--
     } else if (ch === "/" && depth === 0 && (source.charAt(i + 1) === "*" || source.charAt(i + 1) === "/")) {
-      const end = commentEnd(source, i)
+      const end = findCommentEnd(source, i)
 
       out += source.slice(i, end).replace(/[^\r\n]/g, " ")
       i = end
@@ -46,7 +46,7 @@ export function blankComments(source: string): string {
   return out
 }
 
-function commentEnd(source: string, start: number): number {
+function findCommentEnd(source: string, start: number): number {
   if (source.charAt(start + 1) === "*") {
     const close = source.indexOf("*/", start + 2)
 

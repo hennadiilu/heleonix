@@ -32,4 +32,13 @@ describe("matchDimension", () => {
       expect(matchDimension({ customer: "a" }, { culture: "uk-UA" }, definitions)).toBeUndefined()
     })
   })
+
+  describe("given a definition constrained on a dimension that is not declared", () => {
+    it("then does not match, even beside a constraint that does", () => {
+      expect(matchDimension({ density: "compact" }, { culture: "uk-UA" }, definitions)).toBeUndefined()
+      expect(
+        matchDimension({ culture: "uk-UA", density: "compact" }, { culture: "uk-UA", density: "compact" }, definitions),
+      ).toBeUndefined()
+    })
+  })
 })

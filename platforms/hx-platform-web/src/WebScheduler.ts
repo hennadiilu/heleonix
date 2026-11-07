@@ -1,5 +1,5 @@
 import { Errors, HeleonixError } from "@heleonix/hx-core"
-import type { IScheduler, SchedulerJob } from "@heleonix/hx-core"
+import type { IDisposable, IScheduler, SchedulerJob } from "@heleonix/hx-core"
 
 type SchedulerPhase = "compute" | "commit"
 
@@ -18,6 +18,11 @@ export class WebScheduler implements IScheduler {
 
   private commitScheduled = false
 
+  private holds = 0
+
+  // Bumped by a clear, so a hold taken before it releases nothing after it.
+  private generation = 0
+
   public constructor(reportError: (error: HeleonixError) => void = reportAsUnhandled) {
     this.reportError = reportError
   }
@@ -25,6 +30,9 @@ export class WebScheduler implements IScheduler {
   public clear(): void {
     this.computeQueue.clear()
     this.commitQueue.clear()
+
+    this.holds = 0
+    this.generation += 1
   }
 
   public scheduleCompute(job: SchedulerJob): void {
@@ -40,6 +48,34 @@ export class WebScheduler implements IScheduler {
   public scheduleCommit(job: SchedulerJob): void {
     this.commitQueue.add(job)
 
+    if (this.holds === 0) {
+      this.requestCommit()
+    }
+  }
+
+  public hold(): IDisposable {
+    const generation = this.generation
+    let isReleased = false
+
+    this.holds += 1
+
+    return {
+      dispose: () => {
+        if (isReleased || generation !== this.generation) {
+          return
+        }
+
+        isReleased = true
+        this.holds -= 1
+
+        if (this.holds === 0 && this.commitQueue.size > 0) {
+          this.requestCommit()
+        }
+      },
+    }
+  }
+
+  private requestCommit(): void {
     if (!this.commitScheduled) {
       this.commitScheduled = true
 
@@ -53,8 +89,14 @@ export class WebScheduler implements IScheduler {
     this.flush(this.computeQueue, "compute")
   }
 
+  // A frame requested before a hold was taken finds the queue held, and leaves
+  // it for the frame the release requests.
   private readonly flushCommit = (): void => {
     this.commitScheduled = false
+
+    if (this.holds > 0) {
+      return
+    }
 
     this.flush(this.commitQueue, "commit")
   }

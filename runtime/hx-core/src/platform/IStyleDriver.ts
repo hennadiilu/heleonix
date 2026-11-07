@@ -10,5 +10,5 @@ export interface IStyleDriver {
 
   remove(id: string): void
 
-  effectFor(component: Component): IStyleEffect
+  createEffect(component: Component): IStyleEffect
 }

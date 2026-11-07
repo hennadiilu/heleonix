@@ -6,5 +6,5 @@ export interface IDefinitionSource {
 
   load(): Promise<IIndexContribution>
 
-  metas?(): readonly IMetaDocument[]
+  getMetas?(): readonly IMetaDocument[]
 }

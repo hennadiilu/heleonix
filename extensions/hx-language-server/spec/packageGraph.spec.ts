@@ -44,25 +44,30 @@ describe("PackageGraph", () => {
     path.join(root, dir),
   )
   const graph = new PackageGraph([root], dirs, false)
-  const names = (filePath: string, from = graph): (string | undefined)[] =>
-    from.scopeOf(filePath).packages.map((node) => node.name)
+  const collectScopeNames = (filePath: string, from = graph): (string | undefined)[] =>
+    from.getScope(filePath).packages.map((node) => node.name)
 
   afterAll(() => {
     fs.rmSync(path.dirname(root), { recursive: true, force: true })
   })
 
   it("then gives a file to the deepest package holding it", () => {
-    expect(graph.ownerOf(path.join(root, "apps", "web", "src", "Card.hxs"))?.name).toBe("web")
-    expect(graph.ownerOf(path.join(root, "tools", "build.ts"))?.name).toBe("repo")
+    expect(graph.findOwner(path.join(root, "apps", "web", "src", "Card.hxs"))?.name).toBe("web")
+    expect(graph.findOwner(path.join(root, "tools", "build.ts"))?.name).toBe("repo")
   })
 
   it("then scopes a package to itself and its dependencies, dev tooling only of its own", () => {
-    expect(names(path.join(root, "apps", "web", "a.hxm"))).toEqual(["web", "@acme/ui", "@acme/kit", "@acme/core"])
-    expect(names(path.join(root, "packages", "ui", "a.hxm"))).toEqual(["@acme/ui", "@acme/core"])
+    expect(collectScopeNames(path.join(root, "apps", "web", "a.hxm"))).toEqual([
+      "web",
+      "@acme/ui",
+      "@acme/kit",
+      "@acme/core",
+    ])
+    expect(collectScopeNames(path.join(root, "packages", "ui", "a.hxm"))).toEqual(["@acme/ui", "@acme/core"])
   })
 
   it("then lets a scope contain only its own packages' files", () => {
-    const scope = graph.scopeOf(path.join(root, "packages", "ui", "a.hxm"))
+    const scope = graph.getScope(path.join(root, "packages", "ui", "a.hxm"))
 
     expect(scope.contains(path.join(root, "packages", "core", "src", "b.hxs"))).toBeTrue()
     expect(scope.contains(path.join(root, "apps", "web", "src", "c.hxs"))).toBeFalse()
@@ -71,30 +76,30 @@ describe("PackageGraph", () => {
   it("then follows a package linked in from outside the workspace only when asked", () => {
     const linked = new PackageGraph([root], dirs, true)
 
-    expect(names(path.join(root, "apps", "web", "a.hxm"), linked)).toContain("@acme/linked")
-    expect(linked.externalPackages().map((node) => node.dir)).toEqual([outside])
-    expect(linked.scopeOf(path.join(outside, "src", "Badge.hxs")).key).toBe(outside)
-    expect(graph.externalPackages()).toEqual([])
+    expect(collectScopeNames(path.join(root, "apps", "web", "a.hxm"), linked)).toContain("@acme/linked")
+    expect(linked.getExternalPackages().map((node) => node.dir)).toEqual([outside])
+    expect(linked.getScope(path.join(outside, "src", "Badge.hxs")).key).toBe(outside)
+    expect(graph.getExternalPackages()).toEqual([])
   })
 
   it("then tells whether a package is or reaches another, through dependencies here", () => {
-    const node = (dir: string) => graph.ownerOf(path.join(root, dir, "package.json"))!
+    const findNode = (dir: string) => graph.findOwner(path.join(root, dir, "package.json"))!
 
-    expect(graph.reaches(node("packages/ui"), "@acme/core")).toBeTrue()
-    expect(graph.reaches(node("packages/kit"), "@acme/kit")).toBeTrue()
-    expect(graph.reaches(node("apps/web"), "@acme/tools")).toBeTrue()
-    expect(graph.reaches(node("packages/kit"), "@acme/core")).toBeFalse()
+    expect(graph.reaches(findNode("packages/ui"), "@acme/core")).toBeTrue()
+    expect(graph.reaches(findNode("packages/kit"), "@acme/kit")).toBeTrue()
+    expect(graph.reaches(findNode("apps/web"), "@acme/tools")).toBeTrue()
+    expect(graph.reaches(findNode("packages/kit"), "@acme/core")).toBeFalse()
   })
 
   it("then gives a root opened inside a package to that package", () => {
     const opened = new PackageGraph([path.join(root, "apps", "web", "src")], [], false)
 
-    expect(names(path.join(root, "apps", "web", "src", "Card.hxs"), opened)).toEqual(["web"])
+    expect(collectScopeNames(path.join(root, "apps", "web", "src", "Card.hxs"), opened)).toEqual(["web"])
   })
 
   it("then sees the whole workspace from a file no package holds", () => {
     const loose = new PackageGraph([], dirs.slice(1), false)
-    const scope = loose.scopeOf(path.join(root, "docs", "Notes.hxd"))
+    const scope = loose.getScope(path.join(root, "docs", "Notes.hxd"))
 
     expect(scope.key).toBe("")
     expect(scope.contains(path.join(root, "apps", "web", "src", "c.hxs"))).toBeTrue()
@@ -121,23 +126,23 @@ describe("AnalyzerHost finding a workspace's packages", () => {
     fs.rmSync(root, { recursive: true, force: true })
   })
 
-  const ownerOf = (file: string): string => {
+  const findOwner = (file: string): string => {
     const host = new AnalyzerHost()
 
     host.seed([root], new Set(["node_modules"]))
 
-    return host.packageScope(path.join(root, file)).key
+    return host.getPackageScope(path.join(root, file)).key
   }
 
   it("then takes every folder holding a package.json without a workspace manifest", () => {
-    expect(ownerOf("packages/ui/test/fixture/Fake.hxd")).toBe(path.join(root, "packages", "ui", "test", "fixture"))
+    expect(findOwner("packages/ui/test/fixture/Fake.hxd")).toBe(path.join(root, "packages", "ui", "test", "fixture"))
   })
 
   it("then takes only the packages a workspace manifest declares", () => {
     write("pnpm-workspace.yaml", `packages:\n  - "packages/*"\n`)
 
     try {
-      expect(ownerOf("packages/ui/test/fixture/Fake.hxd")).toBe(path.join(root, "packages", "ui"))
+      expect(findOwner("packages/ui/test/fixture/Fake.hxd")).toBe(path.join(root, "packages", "ui"))
     } finally {
       fs.rmSync(path.join(root, "pnpm-workspace.yaml"))
     }

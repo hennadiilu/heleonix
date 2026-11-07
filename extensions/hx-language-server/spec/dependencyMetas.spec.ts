@@ -16,7 +16,7 @@ function createMonorepo(): string {
     fs.writeFileSync(target, typeof content === "string" ? content : JSON.stringify(content))
   }
 
-  const material = (dir: string): void => {
+  const writeMaterialPackage = (dir: string): void => {
     write(`${dir}/node_modules/@acme/material/package.json`, {
       name: "@acme/material",
       exports: { ".": { hxmeta: "./hx.meta.json" } },
@@ -26,7 +26,7 @@ function createMonorepo(): string {
       package: "@acme/material",
       version: "1.0.0",
       converters: [{ name: "Material", params: [] }],
-      themeTokens: { "Material.gap": "8px" },
+      themes: [{ name: "Theme", dimension: {}, tokens: { "Material.gap": "8px" } }],
     })
   }
 
@@ -36,15 +36,15 @@ function createMonorepo(): string {
     dependencies: { "@acme/material": "1.0.0", "@acme/ui": "workspace:*" },
   })
   write("apps/web/src/Card.hxs", "color: red;\n")
-  material("apps/web")
+  writeMaterialPackage("apps/web")
   write("apps/admin/package.json", { name: "admin", dependencies: { "@acme/material": "1.0.0" } })
-  material("apps/admin")
+  writeMaterialPackage("apps/admin")
   write("packages/ui/package.json", { name: "@acme/ui", exports: { ".": { hxmeta: "./hx.meta.json" } } })
   write("packages/ui/hx.meta.json", {
     schemaVersion: 1,
     package: "@acme/ui",
     converters: [{ name: "Stale", params: [] }],
-    themeTokens: { "Ui.gap": "4px" },
+    themes: [{ name: "Theme", dimension: {}, tokens: { "Ui.gap": "4px" } }],
   })
 
   fs.mkdirSync(path.join(root, "apps/web/node_modules/@acme"), { recursive: true })
@@ -61,7 +61,7 @@ describe("AnalyzerHost reading dependency metadata in a monorepo", () => {
     fs.rmSync(root, { recursive: true, force: true })
   })
 
-  function seeded(folder: string): AnalyzerHost {
+  function createSeededHost(folder: string): AnalyzerHost {
     const host = new AnalyzerHost()
 
     host.seed([folder], new Set(["node_modules"]))
@@ -70,7 +70,7 @@ describe("AnalyzerHost reading dependency metadata in a monorepo", () => {
   }
 
   it("then reads what a package installs into that package's scope, not into others'", async () => {
-    const host = seeded(root)
+    const host = createSeededHost(root)
     const web = await host.snapshot(webFile)
 
     expect(web.converters.map((found) => found.name)).toEqual(["Material"])
@@ -79,14 +79,14 @@ describe("AnalyzerHost reading dependency metadata in a monorepo", () => {
   })
 
   it("then ignores the manifest of a package whose sources are inside the workspace", async () => {
-    const web = await seeded(root).snapshot(webFile)
+    const web = await createSeededHost(root).snapshot(webFile)
 
     expect(web.converters.map((found) => found.name)).not.toContain("Stale")
     expect(web.themeTokens.has("Ui.gap")).toBeFalse()
   })
 
   it("then reads the dependencies of the package owning an opened source folder", async () => {
-    const web = await seeded(path.join(root, "apps", "web", "src")).snapshot(webFile)
+    const web = await createSeededHost(path.join(root, "apps", "web", "src")).snapshot(webFile)
 
     expect(web.converters.map((found) => found.name)).toEqual(["Material", "Stale"])
   })

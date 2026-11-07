@@ -3,8 +3,8 @@ import { ICompilerOptions } from "./ICompilerOptions"
 import { JsoncParser } from "./jsonc/JsoncParser"
 import { parseJsonc } from "./jsonc/parseJsonc"
 import { splitFrontmatter } from "./jsonc/Frontmatter"
-import { docCommentBefore } from "./docs/docCommentBefore"
-import { jsoncEntryDocs } from "./docs/jsoncEntryDocs"
+import { findDocCommentBefore } from "./docs/findDocCommentBefore"
+import { collectJsoncEntryDocs } from "./docs/collectJsoncEntryDocs"
 import { Errors } from "./errors/Errors"
 import { HeleonixCompilerError } from "./errors/HeleonixCompilerError"
 
@@ -50,8 +50,8 @@ export abstract class JsoncCompiler<TResult> {
       return undefined
     }
 
-    const docs: IDocs = { ...docCommentBefore(parsed.comments, parsed.rootStart, body) }
-    const entries = jsoncEntryDocs(parsed.entries, parsed.comments, body)
+    const docs: IDocs = { ...findDocCommentBefore(parsed.comments, parsed.rootStart, body) }
+    const entries = collectJsoncEntryDocs(parsed.entries, parsed.comments, body)
 
     if (entries) {
       docs.entries = entries

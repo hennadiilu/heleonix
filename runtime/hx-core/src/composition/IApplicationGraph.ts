@@ -1,4 +1,6 @@
+import type { DimensionUsage, IDimension } from "@heleonix/hx-language"
 import type { IClearable } from "../common/IClearable"
+import type { DefinitionLoader } from "../definitions/DefinitionLoader"
 import type { ApplicationRuntime } from "../platform/ApplicationRuntime"
 import type { IScheduler } from "../platform/IScheduler"
 import type { IDimensionManager } from "../dimensions/IDimensionManager"
@@ -40,4 +42,6 @@ export interface IApplicationGraph {
   readonly isHeadless: boolean
 
   readonly clearables: readonly IClearable[]
+
+  readonly loaders: readonly DefinitionLoader<{ dimension: IDimension; usage?: DimensionUsage }>[]
 }

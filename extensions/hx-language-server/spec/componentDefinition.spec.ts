@@ -1,7 +1,7 @@
 import { pathToFileURL } from "node:url"
 import { scanXml } from "@heleonix/hx-compiler-core"
 import type { IComponentInfo } from "@heleonix/hx-analyzer"
-import { definitionComponent } from "../src/languages/component/componentDefinition"
+import { findComponentDefinition } from "../src/languages/component/componentDefinition"
 
 const components: IComponentInfo[] = [
   { name: "Card", open: false, members: [], file: "C:/proj/Card.ts", line: 3, character: 13 },
@@ -9,11 +9,11 @@ const components: IComponentInfo[] = [
   { name: "span", open: true, members: [] },
 ]
 
-describe("definitionComponent", () => {
+describe("findComponentDefinition", () => {
   describe("given the cursor on a programmatic component's tag name", () => {
     it("then returns its class location", () => {
       const source = `<Component><Card /></Component>`
-      const result = definitionComponent(source.indexOf("Card") + 1, scanXml(source), components)
+      const result = findComponentDefinition(source.indexOf("Card") + 1, scanXml(source), components)
 
       expect(result?.uri).toBe(pathToFileURL("C:/proj/Card.ts").toString())
       expect(result?.range.start).toEqual({ line: 3, character: 13 })
@@ -24,7 +24,7 @@ describe("definitionComponent", () => {
     it("then returns null (caller falls back to the occurrence index)", () => {
       const source = `<Component><span /></Component>`
 
-      expect(definitionComponent(source.indexOf("span") + 1, scanXml(source), components)).toBeNull()
+      expect(findComponentDefinition(source.indexOf("span") + 1, scanXml(source), components)).toBeNull()
     })
   })
 
@@ -33,7 +33,7 @@ describe("definitionComponent", () => {
       const source = `<Component><Card /></Component>`
       const offset = source.indexOf("/>") // inside the tag, past the name
 
-      expect(definitionComponent(offset, scanXml(source), components)).toBeNull()
+      expect(findComponentDefinition(offset, scanXml(source), components)).toBeNull()
     })
   })
 })

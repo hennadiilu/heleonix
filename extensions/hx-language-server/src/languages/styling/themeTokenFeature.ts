@@ -8,7 +8,7 @@ export function completeThemeToken(
   offset: number,
   themeTokens: ReadonlyMap<string, string>,
 ): CompletionItem[] | undefined {
-  const typed = themePrefixAt(doc.getText(), offset)
+  const typed = readThemePrefixAt(doc.getText(), offset)
 
   if (typed === undefined) {
     return undefined
@@ -40,7 +40,7 @@ export function completeThemeToken(
 
   const range = Range.create(doc.positionAt(offset - partial.length), doc.positionAt(offset))
 
-  return [...segments].map(([segment, value]) => item(segment, value, range))
+  return [...segments].map(([segment, value]) => createItem(segment, value, range))
 }
 
 export function hoverThemeToken(
@@ -49,7 +49,7 @@ export function hoverThemeToken(
   themeTokens: ReadonlyMap<string, string>,
 ): Hover | null {
   const text = doc.getText()
-  const path = themePathAt(text, offset)
+  const path = readThemePathAt(text, offset)
 
   if (path === undefined || !themeTokens.has(path)) {
     return null
@@ -57,7 +57,7 @@ export function hoverThemeToken(
 
   const value = themeTokens.get(path) as string
   const lines = ["```css", `{$${path}}: ${value};`, "```"]
-  const chain = aliasChain(path, themeTokens)
+  const chain = resolveAliasChain(path, themeTokens)
 
   if (chain.length > 1) {
     const terminal = themeTokens.get(chain[chain.length - 1])
@@ -67,7 +67,7 @@ export function hoverThemeToken(
   return { contents: { kind: MarkupKind.Markdown, value: lines.join("\n") } }
 }
 
-function item(label: string, value: string | undefined, range: Range): CompletionItem {
+function createItem(label: string, value: string | undefined, range: Range): CompletionItem {
   const result: CompletionItem = {
     label,
     kind: value === undefined ? CompletionItemKind.Module : CompletionItemKind.Field,
@@ -82,7 +82,7 @@ function item(label: string, value: string | undefined, range: Range): Completio
   return result
 }
 
-function themePrefixAt(text: string, offset: number): string | undefined {
+function readThemePrefixAt(text: string, offset: number): string | undefined {
   let start = offset
 
   while (start > 0 && PATH_CHAR.test(text.charAt(start - 1))) {
@@ -92,7 +92,7 @@ function themePrefixAt(text: string, offset: number): string | undefined {
   return text.charAt(start - 1) === "$" && text.charAt(start - 2) === "{" ? text.slice(start, offset) : undefined
 }
 
-function themePathAt(text: string, offset: number): string | undefined {
+function readThemePathAt(text: string, offset: number): string | undefined {
   let start = offset
 
   while (start > 0 && PATH_CHAR.test(text.charAt(start - 1))) {
@@ -112,13 +112,13 @@ function themePathAt(text: string, offset: number): string | undefined {
   return text.slice(start, end)
 }
 
-function aliasChain(path: string, themeTokens: ReadonlyMap<string, string>): string[] {
+function resolveAliasChain(path: string, themeTokens: ReadonlyMap<string, string>): string[] {
   const chain = [path]
   const seen = new Set([path])
   let current = path
 
   for (;;) {
-    const alias = pureAlias(themeTokens.get(current))
+    const alias = parsePureAlias(themeTokens.get(current))
 
     if (!alias || seen.has(alias)) {
       break
@@ -132,7 +132,7 @@ function aliasChain(path: string, themeTokens: ReadonlyMap<string, string>): str
   return chain
 }
 
-function pureAlias(value: string | undefined): string | undefined {
+function parsePureAlias(value: string | undefined): string | undefined {
   const match = value ? /^\{\$([A-Za-z0-9_.]+)\}$/.exec(value.trim()) : null
 
   return match ? match[1] : undefined

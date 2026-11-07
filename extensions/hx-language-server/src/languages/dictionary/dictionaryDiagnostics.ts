@@ -5,12 +5,12 @@ import { scanInterpolations } from "../../references/scanInterpolations"
 import { scanParameters } from "../../references/scanParameters"
 import { DefinitionIndex } from "../../index/DefinitionIndex"
 import { makeDiagnostic } from "../../lsp/makeDiagnostic"
-import { referenceIssue } from "../../references/resolveReference"
+import { validateReference } from "../../references/validateReference"
 import { diagnoseDataEnvelope } from "../jsonc/diagnoseDataEnvelope"
-import { definitionName } from "../jsonc/definitionName"
+import { extractDefinitionName } from "../jsonc/extractDefinitionName"
 import { diagnoseUnusedEntries } from "../jsonc/diagnoseUnusedEntries"
 import { DICTIONARY_MESSAGES } from "./dictionaryMessages"
-import { parameterIssue } from "./resolveParameter"
+import { validateParameter } from "./validateParameter"
 
 export function diagnoseDictionary(
   doc: TextDocument,
@@ -30,7 +30,7 @@ export function diagnoseDictionary(
           doc,
           envelope.bodyStart + issue.start,
           envelope.bodyStart + issue.end,
-          flatMessage(issue.kind),
+          formatFlatMessage(issue.kind),
           DiagnosticSeverity.Error,
         ),
       )
@@ -50,7 +50,7 @@ export function diagnoseDictionary(
         continue
       }
 
-      const message = referenceIssue("dictionary", ref.name ?? "", ref.entry ?? "", index)
+      const message = validateReference("dictionary", ref.name ?? "", ref.entry ?? "", index)
 
       if (message) {
         diagnostics.push(makeDiagnostic(doc, ref.start, ref.end, message, refSeverity))
@@ -70,13 +70,13 @@ function diagnoseParameters(
   severity: DiagnosticSeverity,
   out: Diagnostic[],
 ): void {
-  const dictName = definitionName(doc.uri)
+  const dictName = extractDefinitionName(doc.uri)
 
   for (const entry of entries) {
     // `{@..}` / `{#..}` are references, handled separately; scanParameters keeps
     // only the state params.
     for (const param of scanParameters(body.slice(entry.valueStart, entry.valueEnd))) {
-      const message = parameterIssue(dictName, entry.key, param.name, index)
+      const message = validateParameter(dictName, entry.key, param.name, index)
 
       if (message) {
         const start = bodyStart + entry.valueStart
@@ -86,7 +86,7 @@ function diagnoseParameters(
   }
 }
 
-function flatMessage(kind: FlatObjectIssueKind): string {
+function formatFlatMessage(kind: FlatObjectIssueKind): string {
   if (kind === "notObject") {
     return DICTIONARY_MESSAGES.notObject
   }

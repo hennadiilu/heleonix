@@ -90,7 +90,7 @@ function walkBlock(block: IBlock, chain: Segment[], output: StyleOutput): void {
 }
 
 function applyStatement(text: string, chain: Segment[], output: StyleOutput): void {
-  const token = parseArgs(argsOf(text))["token"]
+  const token = parseArgs(extractArgs(text))["token"]
 
   if (token === undefined) {
     return
@@ -149,7 +149,7 @@ function parsePrelude(prelude: string): Segment {
     const body = prelude.replace(/^:+/, "")
     const open = body.indexOf("(")
     const rawName = open < 0 ? body : body.slice(0, open)
-    const name = pascalCase(rawName)
+    const name = toPascalCase(rawName)
     const usage: IQualifierUsage =
       open < 0 ? { name, args: {} } : { name, args: {}, positional: body.slice(open + 1, body.lastIndexOf(")")).trim() }
 
@@ -167,11 +167,11 @@ function parsePrelude(prelude: string): Segment {
   if (prelude.startsWith(HX_PREFIX)) {
     const open = prelude.indexOf("(")
     const word = (open < 0 ? prelude.slice(HX_PREFIX.length) : prelude.slice(HX_PREFIX.length, open)).trim()
-    const args = open < 0 ? {} : parseArgs(argsOf(prelude))
+    const args = open < 0 ? {} : parseArgs(extractArgs(prelude))
 
     return word === "style"
       ? { type: "style", forPath: args["for"] ?? "" }
-      : { type: "qualifier", usage: { name: pascalCase(word), args } }
+      : { type: "qualifier", usage: { name: toPascalCase(word), args } }
   }
 
   if (prelude.charAt(0) === "@") {
@@ -230,7 +230,7 @@ function parseArgs(inner: string): Record<string, string> {
       continue
     }
 
-    const colon = topLevelIndexOf(arg, ":")
+    const colon = findTopLevelIndex(arg, ":")
 
     if (colon > 0) {
       args[arg.slice(0, colon).trim()] = arg.slice(colon + 1).trim()
@@ -240,13 +240,13 @@ function parseArgs(inner: string): Record<string, string> {
   return args
 }
 
-function argsOf(text: string): string {
+function extractArgs(text: string): string {
   const open = text.indexOf("(")
 
   return open < 0 ? "" : text.slice(open + 1, text.lastIndexOf(")"))
 }
 
-function pascalCase(name: string): string {
+function toPascalCase(name: string): string {
   return name
     .split("-")
     .filter(Boolean)
@@ -337,7 +337,7 @@ function splitTopLevelWord(input: string, word: string): string[] {
   return result
 }
 
-function topLevelIndexOf(input: string, target: string): number {
+function findTopLevelIndex(input: string, target: string): number {
   let depth = 0
   let quote = ""
 
