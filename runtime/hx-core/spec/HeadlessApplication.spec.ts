@@ -13,10 +13,10 @@ const calls = { start: 0, stop: 0, rootHost: 0, themes: 0 }
 class StubRuntime extends ApplicationRuntime {
   public get componentDriver(): IComponentDriver {
     return {
-      getRootHost: () => {
+      createRootHost: () => {
         calls.rootHost += 1
 
-        return null
+        return undefined
       },
     }
   }

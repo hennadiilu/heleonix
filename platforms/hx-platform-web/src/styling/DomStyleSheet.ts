@@ -1,4 +1,4 @@
-import type { StyleSheetElement } from "../host/StyleSheetElement"
+import type { StyleSheetElement } from "../dom/StyleSheetElement"
 import type { StyleSheetTarget } from "./StyleSheetTarget"
 
 export class DomStyleSheet implements StyleSheetTarget {

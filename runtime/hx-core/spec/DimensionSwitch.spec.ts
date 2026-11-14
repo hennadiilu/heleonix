@@ -16,7 +16,7 @@ const scheduler: IScheduler = {
 
 class StubRuntime extends ApplicationRuntime {
   public get componentDriver(): IComponentDriver {
-    return { getRootHost: () => ({}) as never }
+    return { createRootHost: () => ({}) as never }
   }
 
   public get themeDriver(): IThemeDriver {

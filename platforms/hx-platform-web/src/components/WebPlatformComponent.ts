@@ -1,5 +1,5 @@
 import { Component, PlatformComponent } from "@heleonix/hx-core"
-import type { SchedulerJob } from "@heleonix/hx-core"
+import type { IComponentContext, SchedulerJob } from "@heleonix/hx-core"
 import type { IComponentDefinition, IComponentUsage } from "@heleonix/hx-language"
 import { PROPERTY_NAME_SEGMENT_SEPARATOR, getPropertySegments, joinFQPropertyName } from "@heleonix/hx-language"
 
@@ -33,8 +33,12 @@ export class WebPlatformComponent extends PlatformComponent {
     return this.native ? [this.native] : []
   }
 
-  public adoptNative(element: HTMLElement): void {
-    this.native = element
+  public static adopt(context: IComponentContext, element: HTMLElement): WebPlatformComponent {
+    const component = new WebPlatformComponent(context)
+
+    component.native = element
+
+    return component
   }
 
   public override setContent(content: string): void {
@@ -63,9 +67,9 @@ export class WebPlatformComponent extends PlatformComponent {
   // the rest of the switch. The nodes are captured now: a destroy right after an
   // unmount releases them.
   public override mount(anchor?: PlatformComponent): void {
-    const host = this.platformParent
+    const parent = this.platformParent
 
-    if (!(host instanceof WebPlatformComponent)) {
+    if (!(parent instanceof WebPlatformComponent)) {
       return
     }
 
@@ -73,28 +77,28 @@ export class WebPlatformComponent extends PlatformComponent {
     const anchorNative = anchor instanceof WebPlatformComponent ? anchor.native : null
 
     this.context.scheduler.scheduleCommit(() => {
-      const before = anchorNative && anchorNative.parentNode === host.native ? anchorNative : null
+      const before = anchorNative && anchorNative.parentNode === parent.native ? anchorNative : null
 
-      if (native.parentNode === host.native && native.nextSibling === before) {
+      if (native.parentNode === parent.native && native.nextSibling === before) {
         return
       }
 
-      host.native.insertBefore(native, before)
+      parent.native.insertBefore(native, before)
     })
   }
 
   public override unmount(): void {
-    const host = this.platformParent
+    const parent = this.platformParent
 
-    if (!(host instanceof WebPlatformComponent)) {
+    if (!(parent instanceof WebPlatformComponent)) {
       return
     }
 
     const native = this.native
 
     this.context.scheduler.scheduleCommit(() => {
-      if (host.native.contains(native)) {
-        host.native.removeChild(native)
+      if (parent.native.contains(native)) {
+        parent.native.removeChild(native)
       }
     })
   }

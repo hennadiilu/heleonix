@@ -157,7 +157,7 @@ export abstract class Application {
   }
 
   private resolveRootHost(): PlatformComponent {
-    const rootHost = this.runtime.componentDriver.getRootHost(this.rootSelector, this.componentContext)
+    const rootHost = this.runtime.componentDriver.createRootHost(this.rootSelector, this.componentContext)
 
     if (!rootHost) {
       throw new HeleonixError(Errors.noRootElement, this.rootSelector)

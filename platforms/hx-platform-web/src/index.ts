@@ -1,9 +1,9 @@
 export * from "./WebApplicationRuntime"
 export * from "./WebScheduler"
 
-export * from "./host/WebAppHost"
-export * from "./host/StyleSheetElement"
-export * from "./host/LazyStyleElement"
+export * from "./dom/RootElement"
+export * from "./dom/StyleSheetElement"
+export * from "./dom/LazyStyleElement"
 
 export * from "./components/WebPlatformComponent"
 export * from "./components/WebComponentDriver"

@@ -1,6 +1,6 @@
 import type { IScheduler, ITheme, IThemeDriver } from "@heleonix/hx-core"
-import { WebAppHost } from "../host/WebAppHost"
-import type { StyleSheetElement } from "../host/StyleSheetElement"
+import { RootElement } from "../dom/RootElement"
+import type { StyleSheetElement } from "../dom/StyleSheetElement"
 import { composeThemeArtifacts } from "./composeThemeArtifacts"
 import { composeThemeVariables } from "./composeThemeVariables"
 
@@ -9,12 +9,12 @@ export class WebThemeDriver implements IThemeDriver {
 
   private variables = new Set<string>()
 
-  private readonly host: WebAppHost
+  private readonly rootElement: RootElement
 
   private readonly scheduler: IScheduler
 
-  public constructor(host: WebAppHost, scheduler: IScheduler) {
-    this.host = host
+  public constructor(rootElement: RootElement, scheduler: IScheduler) {
+    this.rootElement = rootElement
     this.scheduler = scheduler
   }
 
@@ -37,17 +37,17 @@ export class WebThemeDriver implements IThemeDriver {
 
     for (const property of this.variables) {
       if (!variables.has(property)) {
-        this.host.unpublishVariable(property)
+        this.rootElement.unpublishVariable(property)
       }
     }
 
     this.variables = new Set(variables.keys())
 
     for (const [property, value] of variables) {
-      this.host.publishVariable(property, value)
+      this.rootElement.publishVariable(property, value)
     }
 
-    this.artifactSheet ??= this.host.createSheet()
+    this.artifactSheet ??= this.rootElement.createSheet()
 
     this.artifactSheet.textContent = composeThemeArtifacts(theme)
   }

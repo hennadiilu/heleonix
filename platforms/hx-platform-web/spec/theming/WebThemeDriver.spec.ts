@@ -1,5 +1,5 @@
 import { WebThemeDriver } from "@heleonix/hx-platform-web"
-import type { StyleSheetElement, WebAppHost } from "@heleonix/hx-platform-web"
+import type { RootElement, StyleSheetElement } from "@heleonix/hx-platform-web"
 import type { IScheduler, ITheme } from "@heleonix/hx-core"
 
 const createTheme = (variables: ITheme["variables"]): ITheme => ({ variables, fontFaces: {}, counterStyles: {} })
@@ -17,7 +17,7 @@ function createDriver(scheduler: IScheduler = immediate): {
 } {
   const published = new Map<string, string>()
   const sheets: StyleSheetElement[] = []
-  const host = {
+  const rootElement = {
     publishVariable: (property: string, value: string): void => void published.set(property, value),
     unpublishVariable: (property: string): void => void published.delete(property),
     createSheet: (): StyleSheetElement => {
@@ -29,7 +29,7 @@ function createDriver(scheduler: IScheduler = immediate): {
     },
   }
 
-  return { driver: new WebThemeDriver(host as unknown as WebAppHost, scheduler), published, sheets }
+  return { driver: new WebThemeDriver(rootElement as unknown as RootElement, scheduler), published, sheets }
 }
 
 describe("WebThemeDriver", () => {

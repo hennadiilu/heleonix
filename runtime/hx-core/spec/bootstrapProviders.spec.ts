@@ -18,7 +18,7 @@ import type { IThemeDriver } from "@heleonix/hx-core"
 
 class StubRuntime extends ApplicationRuntime {
   public get componentDriver(): IComponentDriver {
-    return { getRootHost: () => null }
+    return { createRootHost: () => undefined }
   }
 
   public get themeDriver(): IThemeDriver {

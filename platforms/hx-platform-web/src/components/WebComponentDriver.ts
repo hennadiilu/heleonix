@@ -1,27 +1,23 @@
 import type { IComponentContext, IComponentDriver, PlatformComponent } from "@heleonix/hx-core"
-import { WebAppHost } from "../host/WebAppHost"
+import { RootElement } from "../dom/RootElement"
 import { WebPlatformComponent } from "./WebPlatformComponent"
 
 export class WebComponentDriver implements IComponentDriver {
-  private readonly host: WebAppHost
+  private readonly rootElement: RootElement
 
-  public constructor(host: WebAppHost) {
-    this.host = host
+  public constructor(rootElement: RootElement) {
+    this.rootElement = rootElement
   }
 
-  public getRootHost(selector: string, context: IComponentContext): PlatformComponent | null {
+  public createRootHost(selector: string, context: IComponentContext): PlatformComponent | undefined {
     const element = document.querySelector<HTMLElement>(selector)
 
     if (!element) {
-      return null
+      return undefined
     }
 
-    this.host.setRoot(element)
+    this.rootElement.attach(element)
 
-    const host = new WebPlatformComponent(context)
-
-    host.adoptNative(element)
-
-    return host
+    return WebPlatformComponent.adopt(context, element)
   }
 }

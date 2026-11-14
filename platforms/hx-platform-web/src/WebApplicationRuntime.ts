@@ -8,7 +8,7 @@ import type {
   IStyleDriver,
   IThemeDriver,
 } from "@heleonix/hx-core"
-import { WebAppHost } from "./host/WebAppHost"
+import { RootElement } from "./dom/RootElement"
 import { WebComponentDefinitionSource } from "./components/WebComponentDefinitionSource"
 import { WebComponentDriver } from "./components/WebComponentDriver"
 import { WebPlatformComponent } from "./components/WebPlatformComponent"
@@ -18,13 +18,13 @@ import { DomStyleSheet } from "./styling/DomStyleSheet"
 import { WebStyleDriver } from "./styling/WebStyleDriver"
 
 export class WebApplicationRuntime extends ApplicationRuntime {
-  private readonly host = new WebAppHost()
+  private readonly rootElement = new RootElement()
 
-  private readonly webComponentDriver = new WebComponentDriver(this.host)
+  private readonly webComponentDriver = new WebComponentDriver(this.rootElement)
 
   private readonly webScheduler = new WebScheduler()
 
-  private readonly webThemeDriver = new WebThemeDriver(this.host, this.webScheduler)
+  private readonly webThemeDriver = new WebThemeDriver(this.rootElement, this.webScheduler)
 
   private webStyleDriver: WebStyleDriver | undefined
 
@@ -44,7 +44,7 @@ export class WebApplicationRuntime extends ApplicationRuntime {
     // Style writes flush through the application's commit phase, so they land in
     // the same frame as the component property writes they belong with.
     this.webStyleDriver ??= new WebStyleDriver(
-      new DomStyleSheet(this.host.createSheet()),
+      new DomStyleSheet(this.rootElement.createSheet()),
       (component) => (component as unknown as WebPlatformComponent).roots,
       this.webScheduler,
     )
@@ -61,13 +61,13 @@ export class WebApplicationRuntime extends ApplicationRuntime {
   }
 
   public stop(): void {
-    // Before the host goes: a queued job would otherwise flush into DOM this
-    // runtime no longer owns, or into the next run's frame after a restart.
+    // Before the root element goes: a queued job would otherwise flush into DOM
+    // this runtime no longer owns, or into the next run's frame after a restart.
     this.webScheduler.clear()
 
     this.webThemeDriver.clear()
 
-    this.host.clear()
+    this.rootElement.clear()
 
     this.webStyleDriver = undefined
   }
