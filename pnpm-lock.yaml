@@ -218,7 +218,7 @@ importers:
         specifier: ^1.85.0
         version: 1.125.0
 
-  platforms/hx-platform-ssr:
+  platforms/hx-platform-web-client:
     dependencies:
       '@heleonix/hx-core':
         specifier: workspace:*
@@ -226,11 +226,15 @@ importers:
       '@heleonix/hx-language':
         specifier: workspace:*
         version: link:../../common/hx-language
-      '@heleonix/hx-platform-web':
+      '@heleonix/hx-platform-web-core':
         specifier: workspace:*
-        version: link:../hx-platform-web
+        version: link:../hx-platform-web-core
+    devDependencies:
+      '@heleonix/hx-platform-web-server':
+        specifier: workspace:*
+        version: link:../hx-platform-web-server
 
-  platforms/hx-platform-web:
+  platforms/hx-platform-web-core:
     dependencies:
       '@heleonix/hx-core':
         specifier: workspace:*
@@ -238,13 +242,22 @@ importers:
       '@heleonix/hx-language':
         specifier: workspace:*
         version: link:../../common/hx-language
-      '@heleonix/hx-utils':
-        specifier: workspace:*
-        version: link:../../common/hx-utils
     devDependencies:
       '@vscode/web-custom-data':
         specifier: ^0.6.3
         version: 0.6.3
+
+  platforms/hx-platform-web-server:
+    dependencies:
+      '@heleonix/hx-core':
+        specifier: workspace:*
+        version: link:../../runtime/hx-core
+      '@heleonix/hx-language':
+        specifier: workspace:*
+        version: link:../../common/hx-language
+      '@heleonix/hx-platform-web-core':
+        specifier: workspace:*
+        version: link:../hx-platform-web-core
 
   playground/hx-sandbox:
     dependencies:
@@ -272,9 +285,12 @@ importers:
       '@heleonix/hx-language':
         specifier: workspace:*
         version: link:../../common/hx-language
-      '@heleonix/hx-platform-web':
+      '@heleonix/hx-platform-web-client':
         specifier: workspace:*
-        version: link:../../platforms/hx-platform-web
+        version: link:../../platforms/hx-platform-web-client
+      '@heleonix/hx-platform-web-core':
+        specifier: workspace:*
+        version: link:../../platforms/hx-platform-web-core
       '@heleonix/hx-router':
         specifier: workspace:*
         version: link:../../runtime/hx-router

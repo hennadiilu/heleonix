@@ -1,5 +1,5 @@
 import { Application } from "@heleonix/hx-core"
-import { WebApplicationRuntime } from "@heleonix/hx-platform-web"
+import { WebClientApplicationRuntime } from "@heleonix/hx-platform-web-client"
 import { CompiledComponentDefinitionSource } from "hx-compiled-components"
 import { CompiledDictionaryDefinitionSource } from "hx-compiled-dictionaries"
 import { CompiledConfigDefinitionSource } from "hx-compiled-configs"
@@ -14,7 +14,7 @@ export class SandboxApplication extends Application {
   public constructor() {
     super("SandboxApplication", {
       dimensions,
-      runtime: WebApplicationRuntime,
+      runtime: WebClientApplicationRuntime,
       componentDefinition: {
         sources: [CompiledComponentDefinitionSource],
       },
