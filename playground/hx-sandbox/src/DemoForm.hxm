@@ -16,6 +16,14 @@
   <span name="echo">{userName}</span>
   <span name="truncName">{@Sandbox.truncatedName}</span>
 
+  <span name="rowIf">{@Sandbox.ifLabel}</span>
+  <If value={userName}>
+    <strong name="nameEntered">{@Sandbox.nameEntered}</strong>
+  </If>
+  <If value={userName} isNot>
+    <em name="nameMissing">{@Sandbox.nameMissing}</em>
+  </If>
+
   <span name="rowEvent">{@Sandbox.eventLabel}</span>
   <button name="actionBtn" click.type={lastEvent} type={#Sandbox.buttonType}>{@Sandbox.actionLabel}</button>
   <span name="evtEcho">{lastEvent}</span>

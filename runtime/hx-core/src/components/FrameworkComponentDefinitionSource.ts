@@ -6,6 +6,7 @@ export class FrameworkComponentDefinitionSource extends DefinitionSource<ICompon
     switch (name) {
       case "Content":
       case "Children":
+      case "If":
         // TODO: Implement and add more here.
         return Promise.resolve([{ tag: name, dimension, type: name }])
       default:

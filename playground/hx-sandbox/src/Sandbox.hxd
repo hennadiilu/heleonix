@@ -10,6 +10,9 @@
   "blurPlaceholder": "Type and blur to commit",
   "committedLabel": "Committed value:",
   "truncatedName": "Truncated name (converter in interpolation): {userName | Truncate(length: 3)}",
+  "ifLabel": "Conditional content (If):",
+  "nameEntered": "A name is entered",
+  "nameMissing": "No name yet (isNot)",
   "greeting": "HELLO HELLO HELLO!",
   "fancyGreeting": "✨ Fancy hello (via :Component override) ✨"
 }

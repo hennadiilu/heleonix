@@ -71,13 +71,15 @@ export function completeComponent(
     const range = createReplaceRange(doc, offset, (tag[1] ?? "").length)
 
     // Component tags (workspace and native alike) come from the analyzer; the
-    // framework builtins are keywords.
+    // framework builtins it does not know as components are keywords.
     const items = components.map((info) =>
       createCompletionItem(info.name, CompletionItemKind.Class, range, getComponentSummary(info)),
     )
 
     for (const name of [...BUILTIN_TAGS].sort()) {
-      items.push(createCompletionItem(name, CompletionItemKind.Keyword, range))
+      if (!registry.has(name)) {
+        items.push(createCompletionItem(name, CompletionItemKind.Keyword, range))
+      }
     }
 
     return items

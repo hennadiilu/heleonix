@@ -255,8 +255,12 @@ function scanSource(source: ts.SourceFile, checker: ts.TypeChecker, scan: IScan)
         events: args[1] ? resolveMembers(args[1], checker, node) : [],
       }
 
-      if (docs) {
-        component.docs = docs
+      // Component docs keep the doc-comment form `*.hxm` headers have, tags
+      // included, so a programmatic component documents itself like one.
+      const comment = readDocComment(source, node)
+
+      if (comment) {
+        component.docs = comment
       }
 
       scan.components.push(component)
@@ -304,6 +308,19 @@ function readHxName(node: ts.ClassDeclaration): string | undefined {
   }
 
   return undefined
+}
+
+function readDocComment(source: ts.SourceFile, node: ts.Node): string | undefined {
+  const text = source.getFullText()
+  const comment = ts.getLeadingCommentRanges(text, node.getFullStart())?.at(-1)
+
+  if (!comment || comment.kind !== ts.SyntaxKind.MultiLineCommentTrivia) {
+    return undefined
+  }
+
+  const inner = text.slice(comment.pos + 2, comment.end - 2)
+
+  return inner.startsWith("*") && inner.slice(1).trim() ? inner : undefined
 }
 
 function isAbstract(node: ts.ClassDeclaration): boolean {

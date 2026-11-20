@@ -5,6 +5,7 @@ import type { IBindingScope } from "./IBindingScope"
 import type { IDisposable } from "../../common/IDisposable"
 import type { MaybePromise } from "../../common/MaybePromise"
 import { thenMaybe } from "../../common/thenMaybe"
+import { matchesOperand } from "../../common/matchesOperand"
 import type { IStyleEffect } from "../../platform/IStyleEffect"
 import type { StyleCondition } from "../StyleCondition"
 
@@ -103,15 +104,7 @@ export class IfQualifier extends StyleQualifier<{
     negated: boolean,
   ): MaybePromise<boolean> {
     return thenMaybe(scope.resolve(subject), (actual) =>
-      thenMaybe(scope.resolve(operand), (expected) => this.equals(actual, expected) !== negated),
+      thenMaybe(scope.resolve(operand), (expected) => matchesOperand(actual, expected) !== negated),
     )
-  }
-
-  // A boolean operand compares the subject's truthiness rather than its identity,
-  // so any subject can be tested for presence: `is: {true}` is the bare condition
-  // and `is: {false}` / `isNot: {true}` its negation. Strict equality against a
-  // boolean would be dead for every non-boolean subject, so nothing is lost.
-  private equals(subject: unknown, operand: unknown): boolean {
-    return typeof operand === "boolean" ? Boolean(subject) === operand : subject === operand
   }
 }

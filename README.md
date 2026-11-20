@@ -1361,17 +1361,26 @@ If:
 
 ```xml
 <If value={isSaving}>...</If>
-<Unless value={isSaving}>...</Unless>
+<If value={isSaving} isNot>...</If>
 <If value={variant} is="primary">...</If>
 <If value={rows} is={3}>...</If>
+<If value={selectedId} is={id}>...</If>
 ```
 
 The condition vocabulary is identical to `@hx-if` in \*.hxs: the subject is the `value` argument in both formats,
 comparison arguments are the same `is`/`isNot` names with the same operand grammar (binding sources — properties,
-enum string literals, boolean/number literals), and truthiness is the subject alone. Negation is where the two differ
-in spelling only: the component format has the `<Unless>` tag, while a style — having one condition qualifier and no
-tags — negates through its operand, as `@hx-if(value: {x}, is: {false})`. Learn the condition grammar once, use it in
-both formats.
+enum string literals, boolean/number literals, dictionary/config references), and truthiness is the subject alone.
+A non-boolean operand compares strictly (`is={0}` does not match `false`); a **boolean** operand tests the subject's
+truthiness, so negation goes through the operand in both formats alike: `<If value={items.length} isNot>` (a
+value-less attribute is `true`) renders while the subject is falsy, as `@hx-if(value: {x}, is: {false})` applies.
+Learn the condition grammar once, use it in both formats. (`<Unless>` is a planned shorthand for the negation; not
+implemented yet.)
+
+`<If>` is structural: it adds no element and no name level of its own, so its children are addressed
+(`{title:text}`) and styled (`@hx-style(for: title)`) as if they stood in its place. Its children are built when
+the condition starts to hold and destroyed when it stops - the state they kept is released with them. For a
+frequent purely visual toggle, prefer hiding in the component's \*.hxs -
+`@hx-if(value: {x}, is: {false}) { display: none; }` - which keeps the children and their state.
 
 List:
 

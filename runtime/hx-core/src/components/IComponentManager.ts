@@ -14,6 +14,11 @@ export interface IComponentManager {
 
   destroy(component: Component): void
 
+  // For a component that changed its own children outside an update - an
+  // update restyles every component it reaches, this restyles only the ones
+  // whose styles may now reach other components.
+  restyle(component: Component): Promise<void>
+
   getTargetFQPropertyName(component: Component, propertyName: string): FQPropertyName
 
   getTargetScopedPropertyName(component: Component, fqPropertyName: FQPropertyName): string

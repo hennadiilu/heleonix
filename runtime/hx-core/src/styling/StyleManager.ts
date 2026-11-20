@@ -14,6 +14,7 @@ import type {
   IThemeTokenGroup,
 } from "@heleonix/hx-language"
 import { Component } from "../components/Component"
+import { PlatformComponent } from "../components/PlatformComponent"
 import type { BindingEvaluator } from "../bindings/BindingEvaluator"
 import type { IState } from "../state/IState"
 import type { StateChangedHandler } from "../state/StateChangedHandler"
@@ -98,6 +99,23 @@ export class StyleManager implements IClearable {
     for (let ancestor = component.parent; ancestor; ancestor = ancestor.parent) {
       if (this.applied.get(ancestor)?.scoped) {
         await this.applyOwn(ancestor)
+      }
+    }
+  }
+
+  // A style resolves its roots and scope paths when it applies, so once a
+  // component changes its own children it is re-applied for every applied
+  // component the children now root (up to the first host) or a scope reaches.
+  public async restyle(component: Component): Promise<void> {
+    let isRooted = true
+
+    for (let node: Component | undefined = component; node; node = node.parent) {
+      isRooted &&= !(node instanceof PlatformComponent)
+
+      const record = this.applied.get(node)
+
+      if (record && (isRooted || record.scoped)) {
+        await this.applyOwn(node)
       }
     }
   }

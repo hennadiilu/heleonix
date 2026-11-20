@@ -180,6 +180,21 @@ export class ComponentManager implements IComponentManager, IClearable {
     component.destroy()
   }
 
+  public async restyle(component: Component): Promise<void> {
+    if (this.destroyed.has(component)) {
+      return
+    }
+
+    const run = this.runOf(component)
+    const tag = component.usage.tag
+
+    this.ensureRun(run, tag)
+
+    await this.styles?.restyle(component)
+
+    this.ensureRun(run, tag)
+  }
+
   public getTargetFQPropertyName(component: Component, propertyName: string): FQPropertyName {
     return joinFQPropertyName(component.fqName, propertyName)
   }
