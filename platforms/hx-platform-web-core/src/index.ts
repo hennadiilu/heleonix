@@ -1,3 +1,5 @@
 export * from "./IWebDocument"
 export * from "./IWebEventLoop"
+export * from "./IWebBox"
+export * from "./IWebAnimation"
 export * from "./WebApplicationRuntime"

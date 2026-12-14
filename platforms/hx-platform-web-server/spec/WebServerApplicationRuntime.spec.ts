@@ -9,12 +9,11 @@ const page: IComponentDefinition = {
     {
       tag: "h1",
       name: "title",
-      properties: [{ name: "class", binding: { type: "literal", value: '"lead"' } }],
+      properties: [{ name: "class", type: "literal", value: '"lead"' }],
       children: [
         {
           tag: "Content",
-          name: "content",
-          properties: [{ name: "value", binding: { type: "literal", value: '"Fish & <Chips>"' } }],
+          properties: [{ name: "value", type: "literal", value: '"Fish & <Chips>"' }],
         },
       ],
     },
@@ -22,10 +21,10 @@ const page: IComponentDefinition = {
       tag: "input",
       name: "field",
       properties: [
-        { name: "value", binding: { type: "literal", value: '"Ann"' } },
-        { name: "disabled", binding: { type: "literal", value: "true" } },
-        { name: "onclick", binding: { type: "literal", value: '"alert(1)"' } },
-        { name: "input.target.value", binding: { type: "state", value: "name" } },
+        { name: "value", type: "literal", value: '"Ann"' },
+        { name: "disabled", type: "literal", value: "true" },
+        { name: "onclick", type: "literal", value: '"alert(1)"' },
+        { name: "input.target.value", type: "state", value: "name" },
       ],
     },
   ],
@@ -34,7 +33,7 @@ const page: IComponentDefinition = {
 const style: IStyleDefinition = {
   name: "Page",
   dimension: {},
-  rules: { "": { color: "{$Colors.text}" }, "Style(for:title)": { "font-weight": "700" } },
+  rules: ["", ["color", "{$Colors.text}"], "Style(for:title)", ["font-weight", "700"]],
 }
 
 const theme: IThemeDefinition = {

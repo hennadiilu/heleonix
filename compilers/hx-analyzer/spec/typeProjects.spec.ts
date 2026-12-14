@@ -91,8 +91,10 @@ describe("TypeResolver over several projects", () => {
   })
 
   it("then discovers the classes of every project, a file shared by two projects once", () => {
-    expect(resolver.discover().map((found) => found.name)).toEqual(["Truncate"])
-    expect(resolver.getQualifiers().map((found) => [found.name, found.file])).toEqual([
+    const resolution = resolver.resolve()
+
+    expect(resolution.classes.map((found) => found.name)).toEqual(["Truncate"])
+    expect(resolution.qualifiers.map((found) => [found.name, found.file])).toEqual([
       ["If", path.join(root, "packages", "ui", "src", "IfQualifier.ts").split(path.sep).join("/")],
     ])
   })
@@ -109,8 +111,10 @@ describe("TypeResolver over several projects", () => {
 
     const scoped = new TypeResolver(hosts, (fileName) => fileName.includes("/app/"))
 
-    expect(scoped.discover().map((found) => found.name)).toEqual(["Truncate"])
-    expect(scoped.getQualifiers()).toEqual([])
+    const scopedResolution = scoped.resolve()
+
+    expect(scopedResolution.classes.map((found) => found.name)).toEqual(["Truncate"])
+    expect(scopedResolution.qualifiers).toEqual([])
     expect(reads).not.toHaveBeenCalled()
   })
 
@@ -119,7 +123,7 @@ describe("TypeResolver over several projects", () => {
     const resolved = resolver.resolve([
       { id: "ui", dir: path.join(root, "packages", "ui", "src"), ...request },
       { id: "app", dir: path.join(root, "app", "src"), ...request },
-    ])
+    ]).types
 
     expect(resolved.get("ui")?.members.map((member) => member.name)).toEqual(["tone"])
     expect(resolved.get("app")?.resolved).toBeFalse()
@@ -212,12 +216,14 @@ describe("createNodeTypeProgramHosts in a monorepo whose root has no tsconfig", 
     const createHosts = (exclude: string[]): ReturnType<typeof createNodeTypeProgramHosts> =>
       createNodeTypeProgramHosts([root], { projects: PROJECTS, excludeDirs: EXCLUDE_DIRS, exclude })
 
-    expect(new TypeResolver(createHosts([])).discover().map((found) => found.name)).toEqual(["Truncate", "Fake"])
+    expect(new TypeResolver(createHosts([])).resolve().classes.map((found) => found.name)).toEqual(["Truncate", "Fake"])
 
     const resolver = new TypeResolver(createHosts(["**/spec/**"]))
 
-    expect(resolver.discover().map((found) => found.name)).toEqual(["Truncate"])
-    expect(resolver.getQualifiers().map((found) => found.name)).toEqual(["If"])
+    const resolution = resolver.resolve()
+
+    expect(resolution.classes.map((found) => found.name)).toEqual(["Truncate"])
+    expect(resolution.qualifiers.map((found) => found.name)).toEqual(["If"])
   })
 
   it("then takes a literal project as a config file or a folder holding one", () => {
@@ -265,14 +271,14 @@ describe("TypeResolver in a monorepo whose root tsconfig spans every package", (
       path.join("apps", "web"),
       path.join("packages", "ui"),
     ])
-    expect(resolver.discover().map((found) => found.name)).toEqual(["Truncate"])
+    expect(resolver.resolve().classes.map((found) => found.name)).toEqual(["Truncate"])
     expect(reads).not.toHaveBeenCalled()
   })
 
   it("then types a package's files under the package's own options", () => {
     const resolved = resolver.resolve([
       { id: "ui", dir: path.join(root, "packages", "ui", "src"), typeText: `import("#ui/props").Props` },
-    ])
+    ]).types
 
     expect(resolved.get("ui")?.members.map((member) => member.name)).toEqual(["tone"])
     expect(reads).toHaveBeenCalled()

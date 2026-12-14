@@ -8,17 +8,18 @@ import type {
 } from "@heleonix/hx-language"
 import { WebClientApplicationRuntime } from "@heleonix/hx-platform-web-client"
 import { WebServerApplicationRuntime } from "@heleonix/hx-platform-web-server"
-import { FakeDocument, FakeElement, FakeText } from "./domFakes"
+import { FakeDocument, FakeElement, FakeStyleSheet, FakeText } from "./domFakes"
 
 const literal = (name: string, value: unknown): IComponentProperty => ({
   name,
-  binding: { type: "literal", value: JSON.stringify(value) },
+  type: "literal",
+  value: JSON.stringify(value),
 })
 
-const state = (name: string, value: string): IComponentProperty => ({ name, binding: { type: "state", value } })
+const state = (name: string, value: string): IComponentProperty => ({ name, type: "state", value })
 
 const content = (value: string): IComponentDefinition["children"] => [
-  { tag: "Content", name: "content", properties: [literal("value", value)] },
+  { tag: "Content", properties: [literal("value", value)] },
 ]
 
 const form: IComponentDefinition = {
@@ -47,6 +48,21 @@ const form: IComponentDefinition = {
       properties: [literal("type", "button"), literal("data-role", "submit"), state("click.type", "lastEvent")],
       children: content("Go"),
     },
+    {
+      tag: "ul",
+      name: "rows",
+      children: [
+        {
+          tag: "List",
+          properties: [
+            literal("items", ["a", "b", "c", "d", "e"]),
+            literal("itemSize", 20),
+            literal("initialCount", 2),
+          ],
+          overrides: [{ target: "Item", children: [{ tag: "li", children: content("row") }] }],
+        },
+      ],
+    },
     { tag: "Panel", name: "panel" },
   ],
 }
@@ -63,13 +79,18 @@ const panel: IComponentDefinition = {
 const style: IStyleDefinition = {
   name: "Form",
   dimension: {},
-  rules: {
-    "": { color: "{$Colors.text}" },
-    "Style(for:title)": { padding: "4px" },
-    "Style(for:go)": { "user-select": "none" },
-    "Style(for:go)&Hover": { color: "{$Colors.accent}" },
-    "Style(for:panel)": { margin: "8px" },
-  },
+  rules: [
+    "",
+    ["color", "{$Colors.text}"],
+    "Style(for:title)",
+    ["padding", "4px"],
+    "Style(for:go)",
+    ["user-select", "none"],
+    "Style(for:go)&Hover",
+    ["color", "{$Colors.accent}"],
+    "Style(for:panel)",
+    ["margin", "8px"],
+  ],
 }
 
 const theme: IThemeDefinition = {
@@ -138,8 +159,11 @@ function serializeAttributes(element: FakeElement): string {
   return parts.join(" ")
 }
 
+// A style element's sheet rules follow its text, as the server writes them; rules
+// the sheet parsed from the text stand for it.
 function serializeContent(element: FakeElement): string {
-  return element.childNodes
+  const rules = element.sheet instanceof FakeStyleSheet ? element.sheet.cssRules.map((rule) => rule.cssText) : []
+  const content = element.childNodes
     .map((child) => {
       if (child instanceof FakeText) {
         return element.tagName === "style" ? child.data.replace(/<\//g, "<\\/") : escapeText(child.data)
@@ -151,6 +175,10 @@ function serializeContent(element: FakeElement): string {
       return VOID_ELEMENTS.has(child.tagName) ? open : `${open}${serializeContent(child)}</${child.tagName}>`
     })
     .join("")
+
+  const text = element.sheet instanceof FakeStyleSheet && element.sheet.isParsedFromText ? "" : content
+
+  return rules.length > 0 ? `${text}${rules.join("\n").replace(/<\//g, "<\\/")}` : content
 }
 
 async function renderOnClient(): Promise<IRendered> {
@@ -236,6 +264,8 @@ describe("Render parity of the web client and server", () => {
       'data-role="submit"',
       ":hover",
       "-webkit-user-select: none;",
+      '<li style="overflow-anchor: none">row</li><li style="overflow-anchor: none">row</li><li style="padding: 0',
+      "height: 60px",
     ]) {
       expect(content).withContext(part).toContain(part)
     }
@@ -253,6 +283,7 @@ describe("Render parity of the web client and server", () => {
         "input",
         "textarea",
         "button",
+        "ul",
         "em",
         "strong",
       ])

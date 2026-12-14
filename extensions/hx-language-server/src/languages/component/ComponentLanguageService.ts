@@ -24,6 +24,7 @@ import { findComponentDefinition } from "./componentDefinition"
 import { diagnoseComponent } from "./componentDiagnostics"
 import { hoverComponent } from "./componentHover"
 import { buildComponentSemanticTokens } from "./componentSemanticTokens"
+import { indexByName } from "./componentInfoLookup"
 import { XmlScanCache } from "../../xml/XmlScanCache"
 import { LEGEND } from "./tokenLegend"
 
@@ -44,32 +45,42 @@ export class ComponentLanguageService implements ILanguageService {
 
   private readonly scanCache = new XmlScanCache()
 
-  public diagnose(doc: TextDocument, context: ILanguageContext): Diagnostic[] {
-    return diagnoseComponent(doc, this.scanCache.get(doc), context.index, context.unknownReferenceSeverity)
+  public diagnose(doc: TextDocument): Diagnostic[] {
+    return diagnoseComponent(doc, this.scanCache.get(doc))
   }
 
   public complete(doc: TextDocument, position: Position, context: ILanguageContext): CompletionItem[] {
     const scan = this.scanCache.get(doc)
-    const registry = completeConverterAction(doc, doc.offsetAt(position), scan, context.converters, context.actions)
+    const registry = indexByName(context.components)
+    const items = completeConverterAction(
+      doc,
+      doc.offsetAt(position),
+      scan,
+      context.converters,
+      context.actions,
+      registry,
+    )
 
-    return registry ?? completeComponent(doc, position, context.index, scan, context.components)
+    return items ?? completeComponent(doc, doc.offsetAt(position), scan, context)
   }
 
   public hover(doc: TextDocument, position: Position, context: ILanguageContext): Hover | null {
     const scan = this.scanCache.get(doc)
+    const registry = indexByName(context.components)
 
     return (
-      hoverConverterAction(doc, doc.offsetAt(position), scan, context.converters, context.actions) ??
-      hoverComponent(doc, position, context.index, scan, context.components)
+      hoverConverterAction(doc, doc.offsetAt(position), scan, context.converters, context.actions, registry) ??
+      hoverComponent(doc, position, scan, context)
     )
   }
 
   public findDefinition(doc: TextDocument, position: Position, context: ILanguageContext): Location | null {
     const offset = doc.offsetAt(position)
     const scan = this.scanCache.get(doc)
+    const registry = indexByName(context.components)
 
     return (
-      findConverterActionDefinition(doc, offset, scan, context.converters, context.actions) ??
+      findConverterActionDefinition(doc, offset, scan, context.converters, context.actions, registry) ??
       findComponentDefinition(offset, scan, context.components)
     )
   }

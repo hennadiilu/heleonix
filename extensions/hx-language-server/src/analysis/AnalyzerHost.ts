@@ -13,8 +13,12 @@ import type { IPackageScope } from "../packages/IPackageScope"
 import { WorkspaceConfigs } from "../settings/WorkspaceConfigs"
 import { toDiagnosticSeverity } from "../lsp/toDiagnosticSeverity"
 import type { IAnalyzerSnapshot } from "./IAnalyzerSnapshot"
+import { readAnalyzerSnapshot } from "./readAnalyzerSnapshot"
 
 export const ANALYZER_EXTS = new Set([EXT_TEMPLATE, EXT_DICTIONARY, EXT_CONFIG, EXT_STYLE, EXT_THEME])
+
+// The sources whose classes the analyzer reads: converters, actions, components, style qualifiers.
+export const TYPE_SOURCE_EXTS = new Set([".ts", ".tsx", ".mts", ".cts"])
 
 const PACKAGE_FILE = "package.json"
 const CONFIG_FILE = "tsconfig.json"
@@ -30,6 +34,9 @@ interface IScope {
   version: number
 
   analysis?: { readonly version: number; readonly findings: Promise<IDiagnostic[]> }
+
+  // The TypeScript sources its last findings were about, so those fixed since are cleared.
+  typeSources: Set<string>
 }
 
 export class AnalyzerHost {
@@ -120,14 +127,7 @@ export class AnalyzerHost {
 
     await this.analyze(scope).catch(() => [])
 
-    return {
-      converters: scope.analyzer.getConverters(),
-      actions: scope.analyzer.getActions(),
-      components: scope.analyzer.getComponents(),
-      themeTokens: scope.analyzer.getThemeTokens(),
-      qualifiers: scope.analyzer.getQualifiers(),
-      controlNames: scope.analyzer.getControlNames(),
-    }
+    return readAnalyzerSnapshot(scope.analyzer)
   }
 
   /** Drops the scopes no open file belongs to. */
@@ -179,6 +179,61 @@ export class AnalyzerHost {
         scope.version += 1
       }
     }
+  }
+
+  /**
+   * The findings about TypeScript sources - their classes' contracts - of the scopes the given files belong to, each
+   * analyzed first when stale, by source: one without findings since the last time maps to none, to clear it.
+   */
+  public async diagnoseTypeSources(filePaths: Iterable<string | undefined>): Promise<Map<string, Diagnostic[]>> {
+    const scopes = new Set([...filePaths].map((filePath) => this.getScope(filePath)))
+    const result = new Map<string, Diagnostic[]>()
+
+    for (const scope of scopes) {
+      const findings = await this.analyze(scope).catch(() => [])
+      const sources = new Set<string>()
+
+      for (const finding of findings) {
+        if (!TYPE_SOURCE_EXTS.has(path.extname(finding.file).toLowerCase())) {
+          continue
+        }
+
+        const source = path.resolve(finding.file)
+        const severity = toDiagnosticSeverity(this.configs.resolveLevel(finding.code, finding.severity, source))
+
+        sources.add(source)
+
+        if (severity === undefined) {
+          continue
+        }
+
+        const diagnostics = result.get(source) ?? []
+        const start = { line: finding.line ?? 0, character: finding.character ?? 0 }
+        const diagnostic: Diagnostic = {
+          range: { start, end: { line: start.line, character: start.character + (finding.subject?.length ?? 0) } },
+          severity,
+          code: finding.code,
+          source: "heleonix",
+          message: finding.message,
+        }
+
+        if (!diagnostics.some((known) => known.message === diagnostic.message && known.code === diagnostic.code)) {
+          diagnostics.push(diagnostic)
+        }
+
+        result.set(source, diagnostics)
+      }
+
+      for (const source of scope.typeSources) {
+        if (!result.has(source)) {
+          result.set(source, [])
+        }
+      }
+
+      scope.typeSources = sources
+    }
+
+    return result
   }
 
   public async diagnose(filePath: string, document: TextDocument): Promise<Diagnostic[]> {
@@ -273,7 +328,7 @@ export class AnalyzerHost {
         analyzer.addMeta(meta)
       }
 
-      scope = { packages, analyzer, version: 0 }
+      scope = { packages, analyzer, version: 0, typeSources: new Set() }
       this.scopes.set(packages.key, scope)
     }
 
@@ -460,8 +515,18 @@ function findRanges(
 ): { start: { line: number; character: number }; end: { line: number; character: number } }[] {
   const subject = finding.subject
 
+  if (finding.start !== undefined) {
+    return [{ start: document.positionAt(finding.start), end: document.positionAt(finding.end ?? finding.start) }]
+  }
+
   if (!subject) {
     return [{ start: document.positionAt(0), end: document.positionAt(0) }]
+  }
+
+  if (finding.line !== undefined) {
+    const start = { line: finding.line, character: finding.character ?? 0 }
+
+    return [{ start, end: { line: start.line, character: start.character + subject.length } }]
   }
 
   const result = []

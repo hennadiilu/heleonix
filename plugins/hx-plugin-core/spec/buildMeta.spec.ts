@@ -18,14 +18,13 @@ describe("buildMeta", () => {
               optional: true,
               kind: "enum" as const,
               enumValues: ["primary", "default"],
-              isFunction: false,
             },
           ],
         },
         {
           name: "Button",
           dimension: {},
-          props: [{ name: "title", optional: false, kind: "string" as const, isFunction: false }],
+          props: [{ name: "title", optional: false, kind: "string" as const }],
         },
       ],
     }
@@ -70,18 +69,10 @@ describe("buildMeta", () => {
     const input = {
       themes,
       qualifiers: [
-        { name: "If", args: [{ name: "value", optional: false, kind: "boolean" as const, isFunction: false }] },
+        { name: "If", args: [{ name: "value", optional: false, kind: "boolean" as const }] },
         {
           name: "OnRaising",
-          args: [
-            {
-              name: "event",
-              optional: false,
-              kind: "string" as const,
-              isFunction: false,
-              refKind: "event" as const,
-            },
-          ],
+          args: [{ name: "event", optional: false, kind: "string" as const, role: "eventPath" as const }],
         },
       ],
     }
@@ -97,7 +88,7 @@ describe("buildMeta", () => {
         ])
         expect(Object.keys(result.themes![0].tokens)).toEqual(["Colors.Bg.canvas", "Palette.Blue.t60", "Spacing.xs"])
         expect(result.qualifiers!.map((q) => q.name)).toEqual(["If", "OnRaising"])
-        expect(result.qualifiers![1].args[0].refKind).toBe("event")
+        expect(result.qualifiers![1].args[0].role).toBe("eventPath")
       })
 
       it("then survives a JSON round-trip so a dependency can read the sections back", () => {

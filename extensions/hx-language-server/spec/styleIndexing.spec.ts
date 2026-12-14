@@ -50,7 +50,7 @@ describe("style references in the workspace index", () => {
   it("then still reports an entry referenced only from a style comment as unused", async () => {
     const index = (await createRegistry()).getIndex()
     const doc = TextDocument.create(pathToFileURL(labelsPath).href, "hxd", 1, LABELS)
-    const context = { index, unknownReferenceSeverity: undefined, unusedEntrySeverity: DiagnosticSeverity.Information }
+    const context = { index, unusedEntrySeverity: DiagnosticSeverity.Information }
 
     const messages = new DictionaryLanguageService()
       .diagnose(doc, context as unknown as ILanguageContext)

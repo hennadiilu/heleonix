@@ -9,18 +9,23 @@ const components: IComponentInfo[] = [
   {
     name: "Card",
     open: false,
+    events: [],
     members: [
-      { name: "size", optional: false, kind: "number", isFunction: false, docs: "The card size in px." },
-      { name: "label", optional: true, kind: "string", isFunction: false },
+      { name: "size", optional: false, kind: "number", docs: "The card size in px." },
+      { name: "label", optional: true, kind: "string" },
     ],
   },
-  { name: "Other", open: false, members: [{ name: "unrelated", optional: false, kind: "string", isFunction: false }] },
+  {
+    name: "Other",
+    open: false,
+    events: [],
+    members: [{ name: "unrelated", optional: false, kind: "string" }],
+  },
 ]
 
 function createContext(): ILanguageContext {
   return {
     index: new DefinitionIndex([]),
-    unknownReferenceSeverity: undefined,
     unusedEntrySeverity: undefined,
     converters: [],
     actions: [],
@@ -28,6 +33,7 @@ function createContext(): ILanguageContext {
     themeTokens: new Map([["Colors.primary", "#0f62fe"]]),
     qualifiers: [],
     controlNames: new Map(),
+    scopes: new Map(),
   } as unknown as ILanguageContext
 }
 
@@ -95,6 +101,24 @@ describe("StylingLanguageService property completion", () => {
     it("then offers nothing at the query's block brace, which is not a source", () => {
       expect(collectLabels("@media (max-width: 1px) {|}")).toEqual([])
       expect(collectLabels("@media {|}")).toEqual([])
+    })
+  })
+
+  describe("in a qualifier's arguments", () => {
+    it("then completes properties inside an argument's braces", () => {
+      expect(collectLabels("@hx-if(value: {|}) { color: red; }")).toEqual(["label", "size"])
+      expect(collectLabels("@hx-if(value: {size}, is: {la|})")).toEqual(["label", "size"])
+    })
+
+    it("then replaces the partial property being typed", () => {
+      const doc = TextDocument.create("file:///Card.hxs", "hxs", 1, "@hx-if(value: {si")
+      const item = new StylingLanguageService("style", EXT_STYLE)
+        .complete(doc, doc.positionAt(17), createContext())
+        .find((i) => i.label === "size")!
+
+      expect(item.textEdit).toEqual(
+        jasmine.objectContaining({ range: jasmine.objectContaining({ start: doc.positionAt(15) }) }),
+      )
     })
   })
 

@@ -57,6 +57,24 @@ describe("WebScheduler", () => {
     })
   })
 
+  it("then runs a job scheduled for a target with its argument each time, in turn with every other", () => {
+    runWithEventLoop(({ eventLoop, frames }) => {
+      const scheduler = new WebScheduler(eventLoop)
+      const log: string[] = []
+      const write = (target: string, argument: number | undefined): void => void log.push(`${target}${argument}`)
+
+      scheduler.scheduleCommitFor(write, "a", 1)
+      scheduler.scheduleCommit(() => void log.push("job"))
+      scheduler.scheduleCommitFor(write, "a", 2)
+      scheduler.scheduleCommitFor(write, "b")
+
+      expect(frames.length).toBe(1)
+
+      frames[0]()
+      expect(log).toEqual(["a1", "job", "a2", "bundefined"])
+    })
+  })
+
   it("then flushes style writes and property writes in the same frame", () => {
     runWithEventLoop(({ eventLoop, frames }) => {
       const scheduler = new WebScheduler(eventLoop)
@@ -239,6 +257,183 @@ describe("WebScheduler", () => {
 
       current.dispose()
       expect(frames.length).toBe(1)
+    })
+  })
+
+  describe("the read phase", () => {
+    it("then runs a frame's reads after all of its writes, in the same frame", () => {
+      runWithEventLoop(({ eventLoop, frames }) => {
+        const scheduler = new WebScheduler(eventLoop)
+        const log: string[] = []
+
+        scheduler.scheduleRead(() => void log.push("read"))
+        scheduler.scheduleCommit(() => void log.push("write"))
+
+        expect(frames.length).toBe(1)
+
+        frames[0]()
+        expect(log).toEqual(["write", "read"])
+      })
+    })
+
+    it("then joins a read a write schedules to the same frame, asking for no other", () => {
+      runWithEventLoop(({ eventLoop, frames }) => {
+        const scheduler = new WebScheduler(eventLoop)
+        const log: string[] = []
+
+        scheduler.scheduleCommit(() => scheduler.scheduleRead(() => void log.push("read")))
+        frames[0]()
+
+        expect(log).toEqual(["read"])
+        expect(frames.length).toBe(1)
+      })
+    })
+
+    it("then lands a write a read schedules in the next frame", () => {
+      runWithEventLoop(({ eventLoop, frames }) => {
+        const scheduler = new WebScheduler(eventLoop)
+        const log: string[] = []
+
+        scheduler.scheduleRead(() => scheduler.scheduleCommit(() => void log.push("write")))
+        frames[0]()
+        expect(log).toEqual([])
+        expect(frames.length).toBe(2)
+
+        frames[1]()
+        expect(log).toEqual(["write"])
+      })
+    })
+
+    it("then holds reads with the writes they follow", () => {
+      runWithEventLoop(({ eventLoop, frames }) => {
+        const scheduler = new WebScheduler(eventLoop)
+        const log: string[] = []
+        const hold = scheduler.hold()
+
+        scheduler.scheduleRead(() => void log.push("read"))
+        expect(frames.length).toBe(0)
+
+        hold.dispose()
+        frames[0]()
+        expect(log).toEqual(["read"])
+      })
+    })
+
+    it("then drops queued reads on clear", () => {
+      runWithEventLoop(({ eventLoop, frames }) => {
+        const scheduler = new WebScheduler(eventLoop)
+        const log: string[] = []
+
+        scheduler.scheduleRead(() => void log.push("read"))
+        scheduler.clear()
+        frames[0]()
+
+        expect(log).toEqual([])
+      })
+    })
+  })
+
+  describe("answering a user's event", () => {
+    it("then commits and reads what the event's work schedules once that work ends, in no frame", () => {
+      runWithEventLoop(({ eventLoop, tasks, frames }) => {
+        const scheduler = new WebScheduler(eventLoop)
+        const log: string[] = []
+
+        scheduler.answerEvent()
+        scheduler.scheduleCompute(() => {
+          scheduler.scheduleCommit(() => void log.push("write"))
+          scheduler.scheduleRead(() => void log.push("read"))
+        })
+
+        while (tasks.length > 0) {
+          tasks.shift()!()
+        }
+
+        expect(log).toEqual(["write", "read"])
+        expect(frames.length).toBe(1)
+      })
+    })
+
+    it("then commits work that arrives later in the event's task, as it arrives", () => {
+      runWithEventLoop(({ eventLoop, tasks }) => {
+        const scheduler = new WebScheduler(eventLoop)
+        const log: string[] = []
+
+        scheduler.answerEvent()
+
+        while (tasks.length > 0) {
+          tasks.shift()!()
+        }
+
+        scheduler.scheduleCommit(() => void log.push("first"))
+        scheduler.scheduleCommit(() => void log.push("second"))
+        expect(tasks.length).toBe(1)
+
+        tasks.shift()!()
+        expect(log).toEqual(["first", "second"])
+      })
+    })
+
+    it("then lands a write a read schedules in the next frame", () => {
+      runWithEventLoop(({ eventLoop, tasks, frames }) => {
+        const scheduler = new WebScheduler(eventLoop)
+        const log: string[] = []
+
+        scheduler.answerEvent()
+        scheduler.scheduleRead(() => scheduler.scheduleCommit(() => void log.push("write")))
+
+        while (tasks.length > 0) {
+          tasks.shift()!()
+        }
+
+        expect(log).toEqual([])
+        expect(frames.length).toBe(2)
+      })
+    })
+
+    it("then keeps what is held until the hold is released", () => {
+      runWithEventLoop(({ eventLoop, tasks }) => {
+        const scheduler = new WebScheduler(eventLoop)
+        const log: string[] = []
+        const hold = scheduler.hold()
+
+        scheduler.answerEvent()
+        scheduler.scheduleCommit(() => void log.push("write"))
+
+        while (tasks.length > 0) {
+          tasks.shift()!()
+        }
+
+        expect(log).toEqual([])
+
+        hold.dispose()
+        tasks.shift()!()
+        expect(log).toEqual(["write"])
+      })
+    })
+
+    it("then commits in frames again from the next frame on", () => {
+      runWithEventLoop(({ eventLoop, tasks, frames }) => {
+        const scheduler = new WebScheduler(eventLoop)
+        const log: string[] = []
+
+        scheduler.answerEvent()
+        scheduler.answerEvent()
+        expect(frames.length).toBe(1)
+
+        while (tasks.length > 0) {
+          tasks.shift()!()
+        }
+
+        frames.shift()!()
+        scheduler.scheduleCommit(() => void log.push("write"))
+
+        expect(tasks.length).toBe(0)
+        expect(frames.length).toBe(1)
+
+        frames.shift()!()
+        expect(log).toEqual(["write"])
+      })
     })
   })
 

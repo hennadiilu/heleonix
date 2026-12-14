@@ -1,21 +1,14 @@
 import { QualifierProvider } from "../../src/styling/qualifiers/QualifierProvider"
-import type {
-  Component,
-  IDisposable,
-  IStyleDriver,
-  IStyleEffect,
-  IStyleRule,
-  IStyleVariable,
-  StyleCondition,
-} from "@heleonix/hx-core"
+import type { Component, IDisposable, IStyleDriver, IStyleRule, StyleCondition } from "@heleonix/hx-core"
 import { StyleQualifier } from "@heleonix/hx-core"
 import type { IBindingValueSource } from "../../src/bindings/IBindingValueSource"
-import { stringifyRuleKey } from "@heleonix/hx-language"
+import { findStyleDeclaration, stringifyRuleKey } from "@heleonix/hx-language"
 import type { IQualifierUsage, IStyleDeclarations, IStyleDefinition, IThemeDefinition } from "@heleonix/hx-language"
 import { createStyleId } from "../../src/styling/createStyleId"
 import { createThemeVariableId } from "../../src/theming/createThemeVariableId"
 import {
   FakeDefinitionLoader,
+  FakeEffect,
   FakeState,
   FakeTheme,
   asComponent,
@@ -28,35 +21,6 @@ import {
 const formatRawVariable = (source: string): string => createStyleId(`raw ${source}`, source)
 
 const formatTextVariable = (source: string): string => createStyleId(`text ${source}`, source)
-
-class FakeEffect implements IStyleEffect {
-  public readonly classesSet: string[] = []
-  public readonly classesRemoved: string[] = []
-  public readonly variables: [string, string][] = []
-  public readonly variablesRemoved: string[] = []
-  public readonly current = new Map<string, string>()
-  public readonly received: IStyleVariable[] = []
-
-  public setAttribute(): void {}
-  public removeAttribute(): void {}
-  public setVariable(variable: IStyleVariable, value: string): void {
-    this.received.push(variable)
-    this.variables.push([variable.id, value])
-    this.current.set(variable.id, value)
-  }
-  public removeVariable(variable: IStyleVariable): void {
-    this.variablesRemoved.push(variable.id)
-    this.current.delete(variable.id)
-  }
-  public addClass(id: string): void {
-    this.classesSet.push(id)
-  }
-  public removeClass(id: string): void {
-    this.classesRemoved.push(id)
-  }
-  public setProperty(): void {}
-  public removeProperty(): void {}
-}
 
 class FakeDriver implements IStyleDriver {
   public readonly rules: IStyleRule[] = []
@@ -102,17 +66,20 @@ describe("StyleManager.applyDefinition", () => {
 
       await createStyleManager({ driver }).applyDefinition(
         getComponent("A"),
-        createDefinition({ "": { color: "red" }, Hover: { padding: "4px" } }),
+        createDefinition(["", ["color", "red"], "Hover", ["padding", "4px"]]),
       )
 
-      expect(driver.rules.map((rule) => rule.declarations)).toEqual([{ color: "red" }, { padding: "4px" }])
+      expect(driver.rules.map((rule) => rule.declarations)).toEqual([
+        ["color", "red"],
+        ["padding", "4px"],
+      ])
       expect(driver.effects.get("A")!.classesSet).toEqual(driver.rules.map((rule) => rule.id))
     })
 
     it("then names a rule by its compose input, stable across runs and a valid identifier", async () => {
       const first = new FakeDriver()
       const second = new FakeDriver()
-      const style = createDefinition({ "": { color: "red" } })
+      const style = createDefinition(["", ["color", "red"]])
 
       await createStyleManager({ driver: first }).applyDefinition(getComponent("A"), style)
       await createStyleManager({ driver: second }).applyDefinition(getComponent("A"), style)
@@ -128,7 +95,7 @@ describe("StyleManager.applyDefinition", () => {
 
       await createStyleManager({ driver, state }).applyDefinition(
         getComponent("A"),
-        createDefinition({ "": { "box-shadow": "10px {someProp}px" } }),
+        createDefinition(["", ["box-shadow", "10px {someProp}px"]]),
       )
       const effect = driver.effects.get("A")!
 
@@ -146,7 +113,7 @@ describe("StyleManager.applyDefinition", () => {
     it("then shares one inserted rule across components and removes it only when the last drops it", async () => {
       const driver = new FakeDriver()
       const manager = createStyleManager({ driver })
-      const shared = createDefinition({ "": { color: "red" } })
+      const shared = createDefinition(["", ["color", "red"]])
 
       await manager.applyDefinition(getComponent("A"), shared)
       await manager.applyDefinition(getComponent("B"), shared)
@@ -163,8 +130,8 @@ describe("StyleManager.applyDefinition", () => {
       const driver = new FakeDriver()
       const manager = createStyleManager({ driver })
 
-      await manager.applyDefinition(getComponent("A"), createDefinition({ "": { color: "red" } }))
-      await manager.applyDefinition(getComponent("B"), createDefinition({ "": { color: "blue" } }))
+      await manager.applyDefinition(getComponent("A"), createDefinition(["", ["color", "red"]]))
+      await manager.applyDefinition(getComponent("B"), createDefinition(["", ["color", "blue"]]))
 
       expect(driver.rules.length).toBe(2)
       expect(driver.rules[0].id).not.toBe(driver.rules[1].id)
@@ -178,7 +145,7 @@ describe("StyleManager.applyDefinition", () => {
 
       await createStyleManager({ driver }).applyDefinition(
         asComponent(root),
-        createDefinition({ "": { color: "red" }, [scoped]: { color: "red" } }),
+        createDefinition(["", ["color", "red"], scoped, ["color", "red"]]),
       )
 
       expect(driver.rules.length).toBe(1)
@@ -194,7 +161,7 @@ describe("StyleManager.applyDefinition", () => {
       state.values["A:p"] = 1
       const manager = createStyleManager({ driver, state })
 
-      await manager.applyDefinition(getComponent("A"), createDefinition({ "": { width: "{p}px" } }))
+      await manager.applyDefinition(getComponent("A"), createDefinition(["", ["width", "{p}px"]]))
       expect(state.countSubscribers("A:p")).toBe(1)
 
       manager.remove(getComponent("A"))
@@ -203,6 +170,46 @@ describe("StyleManager.applyDefinition", () => {
       expect(effect.classesRemoved).toEqual(effect.classesSet)
       expect(effect.variablesRemoved).toEqual([formatRawVariable("p")])
       expect(state.countSubscribers("A:p")).toBe(0)
+    })
+  })
+
+  describe("plan", () => {
+    it("then works out a style once for every component it applies to", async () => {
+      let built = 0
+
+      class CountingQualifier extends StyleQualifier {
+        public override build(): StyleCondition {
+          built += 1
+
+          return { pseudo: "Hover" }
+        }
+      }
+
+      const driver = new FakeDriver()
+      const qualifiers = new QualifierProvider(new Map([["Hover", new CountingQualifier()]]))
+      const manager = createStyleManager({ driver, qualifiers })
+      const style = createDefinition(["", ["color", "red"], "Hover", ["color", "blue"]])
+
+      await manager.applyDefinition(getComponent("A"), style)
+      await manager.applyDefinition(getComponent("B"), style)
+
+      expect(built).toBe(1)
+      expect(driver.rules.length).toBe(2)
+      expect(driver.effects.get("B")!.classesSet).toEqual(driver.effects.get("A")!.classesSet)
+    })
+
+    it("then removes the classes of a component's own rules from it once it is removed", async () => {
+      const driver = new FakeDriver()
+      const manager = createStyleManager({ driver })
+
+      await manager.applyDefinition(
+        getComponent("A"),
+        createDefinition(["", ["color", "red"], "Hover", ["padding", "4px"]]),
+      )
+      manager.remove(getComponent("A"))
+
+      expect(driver.effects.get("A")!.classesRemoved).toEqual(driver.rules.map((rule) => rule.id))
+      expect(driver.removed).toEqual(driver.rules.map((rule) => rule.id))
     })
   })
 
@@ -227,7 +234,7 @@ describe("StyleManager.applyDefinition", () => {
 
       const manager = createStyleManager({ driver: new FakeDriver(), qualifiers })
 
-      await manager.applyDefinition(getComponent("A"), createDefinition({ "If(value:{x})": { color: "red" } }))
+      await manager.applyDefinition(getComponent("A"), createDefinition(["If(value:{x})", ["color", "red"]]))
       expect(attached).toBe(1)
 
       manager.remove(getComponent("A"))
@@ -267,7 +274,7 @@ describe("StyleManager.applyDefinition", () => {
 
       await createStyleManager({ driver, qualifiers }).applyDefinition(
         getComponent("A"),
-        createDefinition({ [signature]: { color: "red" } }),
+        createDefinition([signature, ["color", "red"]]),
       )
 
       return driver.rules[0].conditions
@@ -302,7 +309,7 @@ describe("StyleManager.applyDefinition", () => {
 
       await createStyleManager({ driver, qualifiers }).applyDefinition(
         asComponent(root),
-        createDefinition({ [scoped]: { color: "red" } }),
+        createDefinition([scoped, ["color", "red"]]),
       )
 
       expect(driver.rules[0].conditions).toEqual([{ pseudo: "Hover" }])
@@ -313,8 +320,8 @@ describe("StyleManager.applyDefinition", () => {
     const animated: IStyleDefinition = {
       name: "Button",
       dimension: {},
-      rules: { "": { "animation-name": "pulse" } },
-      keyframes: { pulse: { "50%": { transform: "scale(1.1)" } } },
+      rules: ["", ["animation-name", "pulse"]],
+      keyframes: { pulse: { "50%": ["transform", "scale(1.1)"] } },
     }
 
     it("then inserts each local keyframe under an id taken from its frames and points animation references at it", async () => {
@@ -323,7 +330,7 @@ describe("StyleManager.applyDefinition", () => {
       await createStyleManager({ driver }).applyDefinition(getComponent("A"), animated)
 
       expect(driver.keyframes).toEqual([jasmine.stringMatching(/^hx-[0-9a-z]+$/)])
-      expect(driver.rules[0].declarations).toEqual({ "animation-name": driver.keyframes[0] })
+      expect(driver.rules[0].declarations).toEqual(["animation-name", driver.keyframes[0]])
     })
 
     it("then rewrites only the style's timelines, in both animation properties, leaving other names as written", async () => {
@@ -331,16 +338,19 @@ describe("StyleManager.applyDefinition", () => {
 
       await createStyleManager({ driver }).applyDefinition(getComponent("A"), {
         ...animated,
-        rules: { "": { animation: "pulse 1s, spin 2s", "animation-name": "spin, pulse", content: "'pulse'" } },
+        rules: ["", ["animation", "pulse 1s, spin 2s", "animation-name", "spin, pulse", "content", "'pulse'"]],
       })
 
       const [id] = driver.keyframes
 
-      expect(driver.rules[0].declarations).toEqual({
-        animation: `${id} 1s, spin 2s`,
-        "animation-name": `spin, ${id}`,
-        content: "'pulse'",
-      })
+      expect(driver.rules[0].declarations).toEqual([
+        "animation",
+        `${id} 1s, spin 2s`,
+        "animation-name",
+        `spin, ${id}`,
+        "content",
+        "'pulse'",
+      ])
     })
 
     it("then gives retuned frames a timeline of their own", async () => {
@@ -350,12 +360,14 @@ describe("StyleManager.applyDefinition", () => {
       await manager.applyDefinition(getComponent("A"), animated)
       await manager.applyDefinition(getComponent("B"), {
         ...animated,
-        keyframes: { pulse: { "50%": { opacity: "0" } } },
+        keyframes: { pulse: { "50%": ["opacity", "0"] } },
       })
 
       expect(driver.keyframes.length).toBe(2)
       expect(driver.keyframes[0]).not.toBe(driver.keyframes[1])
-      expect(driver.rules.map((rule) => rule.declarations["animation-name"])).toEqual(driver.keyframes)
+      expect(driver.rules.map((rule) => findStyleDeclaration(rule.declarations, "animation-name"))).toEqual(
+        driver.keyframes,
+      )
     })
 
     it("then shares one timeline between styles whose frames are identical", async () => {
@@ -366,7 +378,9 @@ describe("StyleManager.applyDefinition", () => {
       await manager.applyDefinition(getComponent("B"), { ...animated, name: "Badge" })
 
       expect(driver.keyframes.length).toBe(1)
-      expect(driver.rules.map((rule) => rule.declarations["animation-name"])).toEqual(driver.keyframes)
+      expect(driver.rules.map((rule) => findStyleDeclaration(rule.declarations, "animation-name"))).toEqual(
+        driver.keyframes,
+      )
     })
 
     it("then shares a keyframe across instances and removes it only when the last drops it", async () => {
@@ -396,14 +410,14 @@ describe("StyleManager.applyDefinition", () => {
 
       await createStyleManager({ driver }).applyDefinition(getComponent("A"), animated)
 
-      expect(rules[0].declarations["animation-name"]).toMatch(/^hx-[0-9a-z]+$/)
+      expect(findStyleDeclaration(rules[0].declarations, "animation-name")).toMatch(/^hx-[0-9a-z]+$/)
     })
   })
 
   describe("theme timelines", () => {
-    const pulse = { "50%": { transform: "scale(1.1)" } }
+    const pulse = { "50%": ["transform", "scale(1.1)"] }
 
-    const plays = { rules: { "": { "animation-name": "pulse" } } }
+    const plays: Pick<IStyleDefinition, "rules"> = { rules: ["", ["animation-name", "pulse"]] }
 
     function themed(
       keyframes: IThemeDefinition["keyframes"],
@@ -418,36 +432,38 @@ describe("StyleManager.applyDefinition", () => {
 
       const manager = createStyleManager({ driver, theme, loader, state })
 
-      return { driver, apply: () => manager.apply(asComponent(createComponentTree("Pulsing"))) }
+      return { driver, apply: async () => manager.apply(asComponent(createComponentTree("Pulsing"))) }
     }
 
     it("then inserts each theme timeline a rule plays under an id taken from its frames, and only those", async () => {
       const { driver, apply } = themed(
-        { pulse, fade: { to: { opacity: "0" } } },
-        { rules: { "": { animation: "pulse 1s" } } },
+        { pulse, fade: { to: ["opacity", "0"] } },
+        { rules: ["", ["animation", "pulse 1s"]] },
       )
 
       await apply()
 
       expect(driver.keyframes).toEqual([jasmine.stringMatching(/^hx-[0-9a-z]+$/)])
-      expect(driver.rules[0].declarations).toEqual({ animation: `${driver.keyframes[0]} 1s` })
+      expect(driver.rules[0].declarations).toEqual(["animation", `${driver.keyframes[0]} 1s`])
     })
 
     it("then plays a local timeline over a theme one of the same name", async () => {
       const theme = themed({ pulse }, plays)
-      const shadowed = themed({ pulse }, { ...plays, keyframes: { pulse: { "50%": { opacity: "0" } } } })
+      const shadowed = themed({ pulse }, { ...plays, keyframes: { pulse: { "50%": ["opacity", "0"] } } })
 
       await theme.apply()
       await shadowed.apply()
 
       expect(shadowed.driver.keyframes.length).toBe(1)
       expect(shadowed.driver.keyframes[0]).not.toBe(theme.driver.keyframes[0])
-      expect(shadowed.driver.rules[0].declarations["animation-name"]).toBe(shadowed.driver.keyframes[0])
+      expect(findStyleDeclaration(shadowed.driver.rules[0].declarations, "animation-name")).toBe(
+        shadowed.driver.keyframes[0],
+      )
     })
 
     it("then keeps two applications' same-named theme timelines apart when their frames differ", async () => {
       const first = themed({ pulse }, plays)
-      const second = themed({ pulse: { "50%": { transform: "scale(2)" } } }, plays)
+      const second = themed({ pulse: { "50%": ["transform", "scale(2)"] } }, plays)
 
       await first.apply()
       await second.apply()
@@ -460,17 +476,17 @@ describe("StyleManager.applyDefinition", () => {
 
       state.values["Pulsing:pulseScale"] = 1.2
 
-      const { driver, apply } = themed({ pulse: { "50%": { transform: "scale({pulseScale})" } } }, plays, state)
+      const { driver, apply } = themed({ pulse: { "50%": ["transform", "scale({pulseScale})"] } }, plays, state)
 
       await apply()
 
-      expect(driver.frames).toEqual([{ "50%": { transform: `scale({${formatRawVariable("pulseScale")}})` } }])
+      expect(driver.frames).toEqual([{ "50%": ["transform", `scale({${formatRawVariable("pulseScale")}})`] }])
       expect(driver.effects.get("Pulsing")!.current.get(formatRawVariable("pulseScale"))).toBe("1.2")
     })
   })
 
   describe("theme counter styles", () => {
-    const thumbs = { system: "cyclic", symbols: '"+"' }
+    const thumbs = ["system", "cyclic", "symbols", '"+"']
 
     function counted(
       counterStyles: IThemeDefinition["counterStyles"],
@@ -497,31 +513,31 @@ describe("StyleManager.applyDefinition", () => {
     it("then points a rule's references at the id the theme publishes the counter style under", async () => {
       const { driver, theme, apply } = counted(
         { thumbs },
-        { rules: { "": { "list-style-type": "thumbs", content: "counter(item, thumbs)" } } },
+        { rules: ["", ["list-style-type", "thumbs", "content", "counter(item, thumbs)"]] },
       )
 
       await apply()
 
       const [id] = Object.keys(theme.published!.counterStyles)
 
-      expect(driver.rules[0].declarations).toEqual({ "list-style-type": id, content: `counter(item, ${id})` })
+      expect(driver.rules[0].declarations).toEqual(["list-style-type", id, "content", `counter(item, ${id})`])
     })
 
     it("then points a timeline frame's reference at it too", async () => {
       const { driver, theme, apply } = counted(
         { thumbs },
-        { rules: { "": { animation: "swap 1s" } }, keyframes: { swap: { to: { "list-style-type": "thumbs" } } } },
+        { rules: ["", ["animation", "swap 1s"]], keyframes: { swap: { to: ["list-style-type", "thumbs"] } } },
       )
 
       await apply()
 
-      expect(driver.frames).toEqual([{ to: { "list-style-type": Object.keys(theme.published!.counterStyles)[0] } }])
+      expect(driver.frames).toEqual([{ to: ["list-style-type", Object.keys(theme.published!.counterStyles)[0]] }])
     })
 
     it("then keeps two applications' same-named counter styles apart when their sets differ", async () => {
-      const lists = { rules: { "": { "list-style-type": "thumbs" } } }
+      const lists: Pick<IStyleDefinition, "rules"> = { rules: ["", ["list-style-type", "thumbs"]] }
       const first = counted({ thumbs }, lists)
-      const second = counted({ thumbs: { ...thumbs, symbols: '"-"' } }, lists)
+      const second = counted({ thumbs: ["system", "cyclic", "symbols", '"-"'] }, lists)
 
       await first.apply()
       await second.apply()
@@ -530,34 +546,40 @@ describe("StyleManager.applyDefinition", () => {
     })
 
     it("then leaves a name the theme does not define as written", async () => {
-      const { driver, apply } = counted({ thumbs }, { rules: { "": { "list-style-type": "decimal" } } })
+      const { driver, apply } = counted({ thumbs }, { rules: ["", ["list-style-type", "decimal"]] })
 
       await apply()
 
-      expect(driver.rules[0].declarations).toEqual({ "list-style-type": "decimal" })
+      expect(driver.rules[0].declarations).toEqual(["list-style-type", "decimal"])
     })
   })
 
   describe("re-apply", () => {
-    it("then removes the previous styling first (idempotent), how a dimension change re-styles", async () => {
+    it("then keeps a rule both stylings apply in the sheet, letting go of the rest after taking the new", async () => {
       const driver = new FakeDriver()
       const manager = createStyleManager({ driver })
-      const same = createDefinition({ "": { color: "red" } })
 
-      await manager.applyDefinition(getComponent("A"), same)
-      await manager.applyDefinition(getComponent("A"), same)
+      await manager.applyDefinition(
+        getComponent("A"),
+        createDefinition(["", ["color", "red"], "Hover", ["padding", "4px"]]),
+      )
 
-      expect(driver.rules.length).toBe(2)
-      expect(driver.removed).toEqual([driver.rules[0].id])
+      const [kept, dropped] = driver.rules.map((rule) => rule.id)
+
+      await manager.applyDefinition(
+        getComponent("A"),
+        createDefinition(["", ["color", "red"], "Focus", ["outline", "none"]]),
+      )
+
+      expect(driver.rules.map((rule) => rule.id)).toEqual([kept, dropped, jasmine.any(String)])
+      expect(driver.removed).toEqual([dropped])
+      expect(driver.effects.get("A")!.classesRemoved).toEqual([kept, dropped])
     })
   })
 
   describe("scope (@hx-style(for:))", () => {
-    function createScopedStyle(
-      path: string,
-      declarations: Record<string, string> = { color: "red" },
-    ): IStyleDefinition {
-      return createDefinition({ [stringifyRuleKey([{ name: "Style", args: { for: path } }])]: declarations })
+    function createScopedStyle(path: string, declarations: string[] = ["color", "red"]): IStyleDefinition {
+      return createDefinition([stringifyRuleKey([{ name: "Style", args: { for: path } }]), declarations])
     }
 
     it("then applies a scoped rule's class to the resolved targets, not the styling component", async () => {
@@ -571,19 +593,57 @@ describe("StyleManager.applyDefinition", () => {
       expect(driver.effects.get(menu.fqName)!.classesSet.length).toBe(1)
     })
 
-    it("then resolves a nested control path, searching through anonymous wrappers", async () => {
+    it("then resolves a nested control path a template level per segment, whatever elements wrap each", async () => {
       const driver = new FakeDriver()
       const root = createComponentTree("A")
-      const head = createComponentTree("Head", "head", createComponentTree("Wrapper", undefined, root))
-      const item = createComponentTree(
-        "Item",
-        "item",
-        createComponentTree("Menu", "menu", createComponentTree("Div", undefined, head)),
-      )
+      const head = createComponentTree("Head", "head", createComponentTree("Wrapper", undefined, root), root)
+      const menu = createComponentTree("Menu", "menu", createComponentTree("Div", undefined, head), head)
+      const item = createComponentTree("Item", "item", menu)
 
       await createStyleManager({ driver }).applyDefinition(asComponent(root), createScopedStyle("head.menu.item"))
 
       expect(driver.effects.get(item.fqName)!.classesSet.length).toBe(1)
+    })
+
+    it("then reaches no control of the name standing in a deeper template", async () => {
+      const driver = new FakeDriver()
+      const root = createComponentTree("A")
+      const head = createComponentTree("Head", "head", root)
+      const item = createComponentTree("Item", "item", head)
+
+      await createStyleManager({ driver }).applyDefinition(asComponent(root), createScopedStyle("item"))
+
+      expect(driver.effects.get(item.fqName)).toBeUndefined()
+      expect(driver.rules).toEqual([])
+    })
+
+    it("then matches a component by its tag at its level, every one of it", async () => {
+      const driver = new FakeDriver()
+      const root = createComponentTree("A")
+      const first = createComponentTree("Button", "ok", root)
+      const second = createComponentTree("Button", undefined, createComponentTree("Div", undefined, root), root)
+      const deeper = createComponentTree("Button", undefined, first)
+
+      await createStyleManager({ driver }).applyDefinition(asComponent(root), createScopedStyle("Button"))
+
+      expect(driver.effects.get(first.fqName)!.classesSet.length).toBe(1)
+      expect(driver.effects.get(second.fqName)!.classesSet.length).toBe(1)
+      expect(driver.effects.get(deeper.fqName)).toBeUndefined()
+    })
+
+    it("then matches every component of a level with `*`, mid-path too", async () => {
+      const driver = new FakeDriver()
+      const root = createComponentTree("A")
+      const card = createComponentTree("Card", "card", root)
+      const title = createComponentTree("Span", "title", card)
+      const panel = createComponentTree("Panel", undefined, root)
+      const caption = createComponentTree("Span", "title", panel)
+
+      await createStyleManager({ driver }).applyDefinition(asComponent(root), createScopedStyle("*.title"))
+
+      expect(driver.effects.get(title.fqName)!.classesSet.length).toBe(1)
+      expect(driver.effects.get(caption.fqName)!.classesSet.length).toBe(1)
+      expect(driver.effects.get(card.fqName)).toBeUndefined()
     })
 
     it("then targets every match of the final segment (a repeated control name)", async () => {
@@ -608,7 +668,7 @@ describe("StyleManager.applyDefinition", () => {
 
       await createStyleManager({ driver, state }).applyDefinition(
         asComponent(root),
-        createScopedStyle("menu", { width: "{w}px" }),
+        createScopedStyle("menu", ["width", "{w}px"]),
       )
 
       expect(driver.effects.get(menu.fqName)!.variables).toEqual([[formatRawVariable("w"), "3"]])
@@ -642,14 +702,14 @@ describe("StyleManager.applyDefinition", () => {
     const layout = createEntrySource("config", { "Layout.gap": "8px" })
 
     async function applyDeclarations(
-      declarations: Record<string, string>,
+      declarations: string[],
       state = new FakeState(),
       sources: IBindingValueSource[] = [labels, layout],
     ): Promise<{ effect: FakeEffect; state: FakeState; manager: ReturnType<typeof createStyleManager> }> {
       const driver = new FakeDriver()
       const manager = createStyleManager({ driver, state, sources })
 
-      await manager.applyDefinition(getComponent("A"), createDefinition({ "": declarations }))
+      await manager.applyDefinition(getComponent("A"), createDefinition(["", declarations]))
 
       return { effect: driver.effects.get("A")!, state, manager }
     }
@@ -662,37 +722,40 @@ describe("StyleManager.applyDefinition", () => {
 
       await createStyleManager({ driver, state, sources: [labels] }).applyDefinition(
         getComponent("A"),
-        createDefinition({ "": { width: "{p}px", content: "'Hi, {@Labels.title}!'", color: "{$Colors.primary}" } }),
+        createDefinition(["", ["width", "{p}px", "content", "'Hi, {@Labels.title}!'", "color", "{$Colors.primary}"]]),
       )
 
       const { received } = driver.effects.get("A")!
       const p = received.find((variable) => !variable.text)!
       const title = received.find((variable) => variable.text)!
 
-      expect(driver.rules[0].declarations).toEqual({
-        width: `{${p.id}}px`,
-        content: `'Hi, {${title.id}}!'`,
-        color: `{${createThemeVariableId("Colors.primary")}}`,
-      })
+      expect(driver.rules[0].declarations).toEqual([
+        "width",
+        `{${p.id}}px`,
+        "content",
+        `'Hi, {${title.id}}!'`,
+        "color",
+        `{${createThemeVariableId("Colors.primary")}}`,
+      ])
       expect(new Set(received.map((variable) => variable.id))).toEqual(new Set([p.id, title.id]))
     })
 
     it("then delivers unquoted dictionary and config sources as raw per-instance variables", async () => {
-      const { effect } = await applyDeclarations({ gap: "{#Layout.gap}", width: "{@Labels.title}" })
+      const { effect } = await applyDeclarations(["gap", "{#Layout.gap}", "width", "{@Labels.title}"])
 
       expect(effect.current.get(formatRawVariable("#Layout.gap"))).toBe("8px")
       expect(effect.current.get(formatRawVariable("@Labels.title"))).toBe("Title")
     })
 
     it("then delivers a source inside a quoted string as a text variable", async () => {
-      const { effect } = await applyDeclarations({ content: "'Prefix {@Labels.title}'" })
+      const { effect } = await applyDeclarations(["content", "'Prefix {@Labels.title}'"])
 
       expect(effect.current.get(formatTextVariable("@Labels.title"))).toBe("Title")
       expect(effect.current.has(formatRawVariable("@Labels.title"))).toBeFalse()
     })
 
     it("then binds the raw and text forms of one source separately", async () => {
-      const { effect } = await applyDeclarations({ content: "'{@Labels.title}'", width: "{@Labels.title}" })
+      const { effect } = await applyDeclarations(["content", "'{@Labels.title}'", "width", "{@Labels.title}"])
 
       expect([...effect.current.keys()].sort()).toEqual(
         [formatRawVariable("@Labels.title"), formatTextVariable("@Labels.title")].sort(),
@@ -700,17 +763,31 @@ describe("StyleManager.applyDefinition", () => {
     })
 
     it("then leaves an unquoted theme token to the theme but delivers a quoted one as text", async () => {
-      const { effect } = await applyDeclarations({ color: "{$Colors.primary}", "font-family": "'{$Fonts.main}'" })
+      const { effect } = await applyDeclarations(["color", "{$Colors.primary}", "font-family", "'{$Fonts.main}'"])
 
       expect(effect.current.has(formatRawVariable("$Colors.primary"))).toBeFalse()
       expect(effect.current.has(formatTextVariable("$Fonts.main"))).toBeTrue()
+    })
+
+    it("then follows a quoted theme token's aliases to the text it delivers", async () => {
+      const driver = new FakeDriver()
+      const theme = new FakeTheme()
+
+      theme.tokens = { Brand: { name: "{$Base.name}" }, Base: { name: "Heleonix" } }
+
+      await createStyleManager({ driver, theme }).applyDefinition(
+        getComponent("A"),
+        createDefinition(["", ["content", "'{$Brand.name}'"]]),
+      )
+
+      expect(driver.effects.get("A")!.current.get(formatTextVariable("$Brand.name"))).toBe("Heleonix")
     })
 
     it("then re-pushes when a property a dictionary entry interpolates changes", async () => {
       const state = new FakeState()
       state.values["A:name"] = "Ann"
 
-      const { effect } = await applyDeclarations({ content: "'{@Labels.greeting}'" }, state)
+      const { effect } = await applyDeclarations(["content", "'{@Labels.greeting}'"], state)
       expect(effect.current.get(formatTextVariable("@Labels.greeting"))).toBe("Hi Ann")
 
       state.setValue("A:name", "Bob")
@@ -720,13 +797,13 @@ describe("StyleManager.applyDefinition", () => {
     })
 
     it("then delivers an unset source as an empty value, never the text 'undefined'", async () => {
-      const { effect } = await applyDeclarations({ content: "'{missing}'" })
+      const { effect } = await applyDeclarations(["content", "'{missing}'"])
 
       expect(effect.current.get(formatTextVariable("missing"))).toBe("")
     })
 
     it("then removes every variable it set when the styling is removed", async () => {
-      const { effect, manager, state } = await applyDeclarations({ gap: "{#Layout.gap}", content: "'{name}'" })
+      const { effect, manager, state } = await applyDeclarations(["gap", "{#Layout.gap}", "content", "'{name}'"])
 
       manager.remove(getComponent("A"))
 
@@ -741,7 +818,7 @@ describe("StyleManager.applyDefinition", () => {
       const driver = new FakeDriver()
       const manager = createStyleManager({ driver, sources: [slow] })
 
-      const applying = manager.applyDefinition(getComponent("A"), createDefinition({ "": { gap: "{#Layout.gap}" } }))
+      const applying = manager.applyDefinition(getComponent("A"), createDefinition(["", ["gap", "{#Layout.gap}"]]))
       await new Promise((r) => setTimeout(r, 0))
       manager.remove(getComponent("A"))
       release()
@@ -761,7 +838,7 @@ describe("StyleManager.applyDefinition", () => {
       const driver = new FakeDriver()
       const manager = createStyleManager({ driver, state, sources: [slow] })
 
-      await manager.applyDefinition(getComponent("A"), createDefinition({ "": { content: "'{@Labels.x}'" } }))
+      await manager.applyDefinition(getComponent("A"), createDefinition(["", ["content", "'{@Labels.x}'"]]))
 
       state.setValue("A:n", "first")
       state.setValue("A:n", "second")

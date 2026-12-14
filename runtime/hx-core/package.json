@@ -22,7 +22,7 @@
   },
   "scripts": {
     "clean": "rimraf dist temp",
-    "build": "rollup -c",
+    "build": "node tools/generateMeta.mjs && rollup -c",
     "dts": "api-extractor run -l",
     "test": "tsx --tsconfig ../../tsconfig.json ../../tools/runSpecs.ts"
   },
@@ -31,15 +31,32 @@
       "types": "./dist/types/index.d.ts",
       "require": "./dist/cjs/index.cjs",
       "import": "./dist/esm/index.js"
+    },
+    "./hx.meta.json": {
+      "hxmeta": "./hx.meta.json",
+      "default": "./hx.meta.json"
     }
   },
   "files": [
     "dist/cjs/index.cjs",
     "dist/esm/index.js",
-    "dist/types/index.d.ts"
+    "dist/types/index.d.ts",
+    "hx.meta.json"
   ],
   "peerDependencies": {
     "@heleonix/hx-language": "workspace:*",
     "@heleonix/hx-utils": "workspace:*"
+  },
+  "devDependencies": {
+    "@heleonix/hx-analyzer": "workspace:*",
+    "@heleonix/hx-compiler-components": "workspace:*",
+    "@heleonix/hx-compiler-configs": "workspace:*",
+    "@heleonix/hx-compiler-core": "workspace:*",
+    "@heleonix/hx-compiler-dictionaries": "workspace:*",
+    "@heleonix/hx-compiler-styles": "workspace:*",
+    "@heleonix/hx-compiler-themes": "workspace:*",
+    "@heleonix/hx-plugin-core": "workspace:*",
+    "prettier": "^3.8.2",
+    "typescript": "^6.0.2"
   }
 }

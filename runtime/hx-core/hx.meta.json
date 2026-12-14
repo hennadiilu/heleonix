@@ -1,0 +1,433 @@
+{
+  "schemaVersion": 1,
+  "package": "@heleonix/hx-core",
+  "components": [
+    {
+      "name": "Execute",
+      "dimension": {},
+      "docs": "*\n * Executes an action once, when it is built, and waits for it, so the statements after it see what it wrote. `action`\n * names the action; every other property is one of its parameters, `params.<property>` in its `execute`. An action\n * writing a parameter writes state through the property's binding like any write: `savedId={savedId}` receives what\n * it assigns to `params.savedId`, a nested field or an array item as well, while it still runs - what it writes up to\n * its next `await`, or its end, written as one. Only a parameter bound to a state path is written back. It renders\n * nothing.\n * @example <Execute action=\"Submit\" id={rowId} saving={saving} savedId={savedId} />\n ",
+      "props": [
+        {
+          "name": "action",
+          "optional": false,
+          "kind": "string",
+          "role": "actionName",
+          "docs": "The executed action, by its registry name: `Submit` for `SubmitAction`."
+        }
+      ],
+      "open": true,
+      "statement": true,
+      "parts": []
+    },
+    {
+      "name": "If",
+      "dimension": {},
+      "docs": "*\n * Renders its children while a condition holds: the `value` subject alone tests its truthiness, `is` / `isNot`\n * compare it against an operand - the condition vocabulary of `@hx-if` in styles. It adds no element and no name\n * level of its own, so its children are addressed and styled as if they stood in its place.\n ",
+      "props": [
+        {
+          "name": "value",
+          "optional": false,
+          "kind": "unknown",
+          "docs": "The condition subject: any binding source - `{isSaving}`, `{sub:isInvalid}`, `{@Dict.key}`, `{#Config.path}`."
+        },
+        {
+          "name": "is",
+          "optional": true,
+          "kind": "unknown",
+          "docs": "Renders while the subject equals this operand; a boolean operand tests truthiness (`{false}` negates)."
+        },
+        {
+          "name": "isNot",
+          "optional": true,
+          "kind": "unknown",
+          "docs": "Renders while the subject differs from this operand; a boolean operand tests truthiness (bare `isNot` negates)."
+        }
+      ],
+      "parts": []
+    },
+    {
+      "name": "Item",
+      "dimension": {},
+      "docs": "*\n * An item of a `<List>`, one for each of its items: what every item receives, whatever renders it. On its own it\n * renders nothing - give it a component with the list's `Item:Component`, which reads these properties, and the\n * list's other `Item:` properties under their own names: `Item:selected={selectedId}` is `{selected}` there.\n * @example <List items={users} key=\"id\"><Item:Component><span>{item.fullname}</span></Item:Component></List>\n ",
+      "props": [
+        {
+          "name": "item",
+          "optional": false,
+          "kind": "unknown",
+          "docs": "The item, bound both ways to its place in the list's items: a write to `item.fullname` reaches them."
+        },
+        {
+          "name": "index",
+          "optional": false,
+          "kind": "number",
+          "docs": "The item's position in the list's items, from 0."
+        }
+      ],
+      "parts": []
+    },
+    {
+      "name": "List",
+      "dimension": {},
+      "docs": "*\n * Renders each of its items with its `Item`, in order, and follows the items as they change. Give `Item` a component\n * with `Item:Component=\"UserRow\"`, `Item:Component={@Components.row}` or an inline `<Item:Component>` template; it\n * reads the item as `{item}` - `{item.fullname}` - and its position as `{index}`, and every other `Item:` property is\n * given to each item: `Item:selected={selectedId}` is `{selected}` there. The item is bound both ways, so a write\n * inside it - `item.fullname` - reaches the items. Without `Item:Component` an item is a bare `<Item>`, rendering nothing.\n * With `key`, an item keeps its component while it moves; without it, an item is its position. It adds no element of\n * its own: the items stand in its place.\n *\n * Given its items' size - `itemSize` when all are as big, `estimatedItemSize` when each is measured as laid out - it\n * renders only those in view, and as many more on each side as `overscan` says, in whatever scrolls it: an element or\n * the page. With `itemSize`, an item scrolled out of view lends its component to one scrolled in, rebound to show that\n * one, so scrolling builds none: what a component keeps of its own, beyond its `item`, `index` and `Item:` properties,\n * goes with it. `total` says how many positions there are when not all are loaded yet: one whose item is missing shows the\n * `Placeholder` part. Near the end of the positions it raises `endReached`, near the start `startReached`, so an action\n * loads more; `loading` says one does. `Empty` renders while there are no items, `Loading` after them while loading.\n * With `key`, a measured size stays with its item as the item moves, and items added or removed before those in view\n * leave them where they are - older messages loading above those of a chat. `stickToEnd` keeps the list's end in view,\n * as a chat or a log does, and `scrollTo` scrolls to a position, placed in view as `scrollAlign` says.\n * @example <List name=\"users\" items={users} key=\"id\" Item:Component=\"UserRow\" Item:selected={selectedId} />\n * @example <List name=\"feed\" items={posts} key=\"id\" estimatedItemSize={120} loading={isLoading} Item:Component=\"Post\"\n * Loading:Component=\"Spinner\" />\n ",
+      "props": [
+        {
+          "name": "items",
+          "optional": false,
+          "kind": "array",
+          "element": { "kind": "unknown", "parameter": "T" },
+          "docs": "The items, each rendered by `Item`: any binding source holding an array - `{users}`, `{form:rows}`."
+        },
+        {
+          "name": "key",
+          "optional": true,
+          "kind": "string",
+          "docs": "The field telling items apart as they change, so each keeps its component while it moves: `id`."
+        },
+        {
+          "name": "selected",
+          "optional": true,
+          "kind": "object",
+          "members": [],
+          "docs": "The item selected - its `key` field, or the item itself without a `key` - or an array of them, for several:\neach item's `isSelected` tells whether it is among them, and an item writing its `isSelected` adds itself or\ntakes itself out. Bound both ways, as `selected={selectedId}`; only the items whose `isSelected` changes hear of it."
+        },
+        {
+          "name": "itemSize",
+          "optional": true,
+          "kind": "number",
+          "docs": "The size every item takes along the list's axis - in pixels on the web - so only those in view render."
+        },
+        {
+          "name": "estimatedItemSize",
+          "optional": true,
+          "kind": "number",
+          "docs": "The size an item is taken to have until it is measured, so only those in view render, each measured as laid out."
+        },
+        {
+          "name": "overscan",
+          "optional": true,
+          "kind": "number",
+          "docs": "How many items render beyond those in view, on each side."
+        },
+        {
+          "name": "orientation",
+          "optional": true,
+          "kind": "enum",
+          "enumValues": ["vertical", "horizontal"],
+          "docs": "The axis the items are laid along."
+        },
+        {
+          "name": "total",
+          "optional": true,
+          "kind": "number",
+          "docs": "How many positions there are, the items not loaded yet included: each missing one shows the `Placeholder` part."
+        },
+        {
+          "name": "threshold",
+          "optional": true,
+          "kind": "number",
+          "docs": "How many positions from the end `endReached` is raised, and from the start `startReached`."
+        },
+        {
+          "name": "loading",
+          "optional": true,
+          "kind": "boolean",
+          "docs": "Whether more items are loading: `endReached` and `startReached` wait, and the `Loading` part renders."
+        },
+        {
+          "name": "scrollTo",
+          "optional": true,
+          "kind": "number",
+          "docs": "The position to scroll to, each time it changes, placed in view as `scrollAlign` says."
+        },
+        {
+          "name": "scrollAlign",
+          "optional": true,
+          "kind": "enum",
+          "enumValues": ["start", "center", "end", "nearest"],
+          "docs": "Where the position `scrollTo` scrolls to stands in the view: at its start, center or end, or - `nearest` - wherever\nscrolling as little as possible puts it in view, not scrolling when it is."
+        },
+        {
+          "name": "stickToEnd",
+          "optional": true,
+          "kind": "boolean",
+          "docs": "Whether the list keeps its end in view, as a chat or a log does: it starts at its end, and while its end is in view,\nitems added or growing keep it there. Scrolled away from the end, it stays where it was scrolled to until scrolled\nback."
+        },
+        {
+          "name": "initialCount",
+          "optional": true,
+          "kind": "number",
+          "docs": "How many items render before the list knows what is in view - a server rendering the page, the first frame."
+        }
+      ],
+      "events": [
+        {
+          "name": "rangeChanged",
+          "optional": false,
+          "kind": "object",
+          "members": [
+            { "name": "first", "optional": false, "kind": "number" },
+            { "name": "last", "optional": false, "kind": "number" }
+          ],
+          "docs": "The positions in view changed: the first and the last, overscan aside."
+        },
+        {
+          "name": "endReached",
+          "optional": false,
+          "kind": "object",
+          "members": [{ "name": "count", "optional": false, "kind": "number" }],
+          "docs": "The positions in view came within `threshold` of the end, while not `loading`: `count` positions so far."
+        },
+        {
+          "name": "startReached",
+          "optional": false,
+          "kind": "object",
+          "members": [{ "name": "count", "optional": false, "kind": "number" }],
+          "docs": "The positions in view came within `threshold` of the start, while not `loading`: `count` positions so far."
+        }
+      ],
+      "typeParameters": ["T"],
+      "parts": [
+        {
+          "tag": "Item",
+          "props": [
+            {
+              "name": "item",
+              "optional": false,
+              "kind": "unknown",
+              "parameter": "T",
+              "docs": "The item, bound both ways to its place in the list's items: a write to `item.fullname` reaches them."
+            },
+            {
+              "name": "index",
+              "optional": false,
+              "kind": "number",
+              "docs": "The item's position in the list's items, from 0."
+            },
+            {
+              "name": "isSelected",
+              "optional": false,
+              "kind": "boolean",
+              "docs": "Whether the item is among the list's `selected`; writing it selects the item or takes it out."
+            }
+          ]
+        },
+        {
+          "tag": "Placeholder",
+          "props": [
+            {
+              "name": "index",
+              "optional": false,
+              "kind": "number",
+              "docs": "The position whose item is not loaded yet."
+            }
+          ]
+        },
+        { "tag": "Empty", "props": [] },
+        { "tag": "Loading", "props": [] }
+      ]
+    },
+    {
+      "name": "OnRaising",
+      "dimension": {},
+      "docs": "*\n * Handles events: each time one is raised, builds its children one after another - statements such as `<Raise>`,\n * `<If>`, each acting as it is built - then destroys them. `event` names the events as a binding in the template reads\n * an event: `saved` for the template's own, `add:click` for a control's, and with tags and wildcards among the\n * controls those of many - `form.Field:changed`, `form.*:submit`, `**.button:click`, `**` reaching any number of levels,\n * none included. The children read the latest payload of an event the way a binding names it, `{add:click.clientX}`;\n * a named handler also writes the payload of the event it handles as `payload` and where it comes from as `source`,\n * whose `state` is the state of the template the event comes from. An event raised again while they still run is\n * handled once they are done. Events are matched as they are raised, by the handlers of the raising control's own\n * template first, then of each template enclosing it; a handler given only a literal `event` is built only once an\n * event it handles comes. It renders nothing and adds no name level of its own.\n * @example <OnRaising event=\"add:click\"><Raise event=\"added\" x={add:click.clientX} /></OnRaising>\n * @example <OnRaising name=\"log\" event=\"**.button:click\"><Execute action=\"Log\" source={log:source} /></OnRaising>\n ",
+      "props": [
+        {
+          "name": "event",
+          "optional": false,
+          "kind": "string",
+          "role": "eventPattern",
+          "docs": "The handled events, as a binding in the template reads an event: `saved`, `add:click`, `**.button:click`."
+        },
+        {
+          "name": "payload",
+          "optional": true,
+          "kind": "unknown",
+          "role": "handledValue",
+          "docs": "The payload of the event being handled, written as its handling starts."
+        },
+        {
+          "name": "source",
+          "optional": true,
+          "kind": "object",
+          "members": [
+            {
+              "name": "path",
+              "optional": false,
+              "kind": "string",
+              "readonly": true,
+              "docs": "The control's path from the handler's template: its name at each level it has one, its tag where not; `\"\"` for the template itself."
+            },
+            {
+              "name": "name",
+              "optional": true,
+              "kind": "string",
+              "readonly": true,
+              "docs": "The control's name, when it has one."
+            },
+            { "name": "tag", "optional": false, "kind": "string", "readonly": true, "docs": "The control's tag." },
+            {
+              "name": "state",
+              "optional": true,
+              "kind": "object",
+              "members": [],
+              "readonly": true,
+              "docs": "For an event, the state of the template it comes from - the one the raising element or `<Raise>` is written in -\nread live as the handling reads it: `{h:source.state.index}` is the index of the item a click came from."
+            }
+          ],
+          "docs": "Where the event being handled comes from, written as its handling starts."
+        }
+      ],
+      "handler": true,
+      "parts": []
+    },
+    {
+      "name": "OnUpdating",
+      "dimension": {},
+      "docs": "*\n * Handles changes of properties: each time a value changes - a change of anything inside it included - builds its\n * children one after another, statements such as `<Update>`, `<Raise>`, `<If>`, each acting as it is built, then\n * destroys them. `property` names the paths as a binding in the template reads a path: `count`, `user.name`,\n * `card:title`, and with tags and wildcards among the controls those of many - `form.*:value`, `**.input:value`, `**`\n * reaching any number of levels, none included. The children read the new value the way a binding names it; a named\n * handler also writes the value as `value` and where it comes from as `source`. The changes of each path made while\n * the children still run are handled once more when they are done, with the value current then. The initial value is\n * not a change. It renders nothing and adds no name level.\n * @example <OnUpdating property=\"draft\"><Update property=\"isDirty\" value={true} /></OnUpdating>\n * @example <OnUpdating name=\"edits\" property=\"form.*:value\"><Execute action=\"Track\" field={edits:source} /></OnUpdating>\n ",
+      "props": [
+        {
+          "name": "property",
+          "optional": false,
+          "kind": "string",
+          "role": "statePattern",
+          "docs": "The handled paths, as a binding in the template reads a path: `count`, `card:title`, `**.input:value`."
+        },
+        {
+          "name": "value",
+          "optional": true,
+          "kind": "unknown",
+          "role": "handledValue",
+          "docs": "The value of the path whose change is being handled, written as its handling starts."
+        },
+        {
+          "name": "source",
+          "optional": true,
+          "kind": "object",
+          "members": [
+            {
+              "name": "path",
+              "optional": false,
+              "kind": "string",
+              "readonly": true,
+              "docs": "The control's path from the handler's template: its name at each level it has one, its tag where not; `\"\"` for the template itself."
+            },
+            {
+              "name": "name",
+              "optional": true,
+              "kind": "string",
+              "readonly": true,
+              "docs": "The control's name, when it has one."
+            },
+            { "name": "tag", "optional": false, "kind": "string", "readonly": true, "docs": "The control's tag." },
+            {
+              "name": "state",
+              "optional": true,
+              "kind": "object",
+              "members": [],
+              "readonly": true,
+              "docs": "For an event, the state of the template it comes from - the one the raising element or `<Raise>` is written in -\nread live as the handling reads it: `{h:source.state.index}` is the index of the item a click came from."
+            }
+          ],
+          "docs": "Where the changed path is, written as its handling starts."
+        }
+      ],
+      "handler": true,
+      "parts": []
+    },
+    {
+      "name": "Raise",
+      "dimension": {},
+      "docs": "*\n * Raises an event once, when it is built, on the component whose template it stands in: `event` names the event,\n * every other property is a field of its payload. That is how a template raises the events its `events:` header\n * declares: read inside it as `{event.field}`, captured where the component is used as `event.field={...}`. A name\n * only addresses the Raise itself, as for any control: `{name:field}` reads one of its properties, and an override of\n * the name silences or replaces it. It renders nothing, so inside an `<If>` it raises each time the condition starts\n * to hold.\n * @example <Raise name=\"saver\" event=\"saved\" id={rowId} source=\"toolbar\" />\n ",
+      "props": [
+        {
+          "name": "event",
+          "optional": false,
+          "kind": "string",
+          "role": "eventName",
+          "docs": "The name of the raised event: `{saved.id}` reads a field of the event `saved` in the template raising it."
+        }
+      ],
+      "open": true,
+      "statement": true,
+      "parts": []
+    },
+    {
+      "name": "Update",
+      "dimension": {},
+      "docs": "*\n * Writes `value` into `property` once, when it is built: inside a handler on each handled event or change, inside an\n * `<If>` each time the condition starts to hold, directly in a template once. `property` names the path as a binding\n * in the template reads it, and the write flows through two-way bindings like any other, so writing `card:title`\n * reaches whatever the card's usage bound `title` to. A value that resolves to `undefined` clears the path. It renders\n * nothing.\n * @example <Update property=\"count\" value={count | Increment} />\n ",
+      "props": [
+        {
+          "name": "property",
+          "optional": false,
+          "kind": "string",
+          "role": "stateTarget",
+          "docs": "The written path, as a binding in the template reads it: `count`, `user.name`, `card:title`."
+        },
+        {
+          "name": "value",
+          "optional": false,
+          "kind": "unknown",
+          "docs": "The written value: any binding source - `{draft}`, `{@Labels.saved}`, `{count | Increment}`, `\"\"`."
+        }
+      ],
+      "statement": true,
+      "parts": []
+    }
+  ],
+  "qualifiers": [
+    {
+      "name": "If",
+      "args": [
+        {
+          "name": "value",
+          "optional": false,
+          "kind": "string",
+          "role": "bindingSource",
+          "docs": "The condition subject: a binding source - `{prop}`, `{ctrl.path:prop}`, `{@Dict.key}`, `{#Config.path}`,\n`{$Theme.token}` - or literal text. Alone it applies while the subject is truthy."
+        },
+        {
+          "name": "is",
+          "optional": true,
+          "kind": "string",
+          "role": "bindingSource",
+          "docs": "Applies while the subject equals this operand; a boolean operand tests truthiness (`{false}` negates)."
+        },
+        {
+          "name": "isNot",
+          "optional": true,
+          "kind": "string",
+          "role": "bindingSource",
+          "docs": "Applies while the subject differs from this operand; a boolean operand tests truthiness."
+        }
+      ]
+    },
+    { "name": "Media", "args": [] },
+    {
+      "name": "OnRaising",
+      "args": [
+        {
+          "name": "event",
+          "optional": false,
+          "kind": "string",
+          "role": "eventPath",
+          "docs": "The event, as a binding in the template reads it: `saved`, `add:click`, `table:rowSaved`."
+        }
+      ],
+      "pulse": true
+    },
+    {
+      "name": "OnUpdating",
+      "args": [
+        {
+          "name": "property",
+          "optional": false,
+          "kind": "string",
+          "role": "statePath",
+          "docs": "The property, as a binding in the template reads it: `count`, `user.name`, `card:title`."
+        }
+      ],
+      "pulse": true
+    },
+    { "name": "Pseudo", "args": [] }
+  ]
+}

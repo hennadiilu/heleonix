@@ -66,14 +66,16 @@ function appendText(
   }
 
   if (run.cdata) {
-    appendChild({ type: "text", value: run.value, start: run.start })
+    appendChild({ type: "text", value: run.value, start: run.start, end: run.start + run.value.length })
     return
   }
 
   const trimmed = run.value.trim()
 
   if (trimmed) {
-    appendChild({ type: "text", value: decodeEntities(trimmed), start: run.start })
+    const start = run.start + run.value.length - run.value.trimStart().length
+
+    appendChild({ type: "text", value: decodeEntities(trimmed), start, end: start + trimmed.length })
   }
 }
 
@@ -149,10 +151,19 @@ function toAttributes(
 
     // A literal is markup text, so its entities are decoded; an expression is
     // source to be parsed and is kept exactly as written. A flag has no value.
-    attributes[attr.name] = {
+    const value: IXmlAttributeValue = {
       kind: attr.kind,
       value: attr.kind === "literal" ? decodeEntities(attr.value ?? "") : (attr.value ?? ""),
+      nameStart: attr.nameStart,
+      nameEnd: attr.nameEnd,
     }
+
+    if (attr.valueStart !== undefined) {
+      value.valueStart = attr.valueStart
+      value.valueEnd = attr.valueEnd ?? attr.valueStart
+    }
+
+    attributes[attr.name] = value
   }
 
   return attributes

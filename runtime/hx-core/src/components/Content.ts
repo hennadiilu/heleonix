@@ -1,62 +1,107 @@
 import { Component } from "./Component"
-import type { IComponentDefinition, IComponentProperty, IComponentUsage } from "@heleonix/hx-language"
+import { TextProperties } from "@heleonix/hx-language"
+import type { FQPropertyName, IComponentDefinition, IComponentProperty, IComponentUsage } from "@heleonix/hx-language"
 import { StateChangedHandler } from "../state/StateChangedHandler"
 import type { MaybePromise } from "../common/MaybePromise"
+import { thenMaybe } from "../common/thenMaybe"
 import type { PlatformComponent } from "./PlatformComponent"
+import { isDirectProperty } from "./isDirectProperty"
+import { formatContent } from "./formatContent"
 
 const VALUE_PROPERTY = "value"
+
+function findValueProperty(usage: IComponentUsage): IComponentProperty | undefined {
+  for (const property of TextProperties.read(usage)) {
+    if (property.name === VALUE_PROPERTY) {
+      return property
+    }
+  }
+
+  return undefined
+}
 
 export class Content extends Component {
   public static readonly hxName = "Content"
 
   private currentBinding: IComponentProperty | undefined
 
-  public override async build(
+  private watchedValue: FQPropertyName | undefined
+
+  public override build(
     fqName: string,
     definition: IComponentDefinition,
     usage: IComponentUsage,
     parent: Component | undefined,
     scopedParent: Component | undefined,
     platformParent: PlatformComponent | undefined,
-  ): Promise<void> {
-    await super.build(fqName, definition, usage, parent, scopedParent, platformParent)
+  ): MaybePromise<void> {
+    return thenMaybe(super.build(fqName, definition, usage, parent, scopedParent, platformParent), () => {
+      const property = findValueProperty(usage)
 
-    const property = this.findValueProperty(usage.properties)
+      // Static text renders once, kept nowhere else.
+      if (property && isDirectProperty(usage, property)) {
+        this.platformParent?.setContent(formatContent(JSON.parse(property.value)))
 
-    if (property) {
-      this.currentBinding = property
+        return
+      }
 
-      await this.applyBinding(property)
-    }
+      this.watchValue(property)
+
+      if (property) {
+        this.currentBinding = property
+
+        return this.applyBinding(property)
+      }
+    })
   }
 
-  public override async update(newDefinition: IComponentDefinition, newUsage: IComponentUsage): Promise<void> {
+  public override update(newDefinition: IComponentDefinition, newUsage: IComponentUsage): MaybePromise<void> {
     const oldProp = this.currentBinding
-    const newProp = this.findValueProperty(newUsage.properties)
+    const newProp = findValueProperty(newUsage)
+
+    if (newProp && isDirectProperty(newUsage, newProp)) {
+      const old = findValueProperty(this.usage)
+
+      if (oldProp) {
+        this.removeBinding(oldProp)
+
+        this.currentBinding = undefined
+      }
+
+      this.unwatchValue()
+
+      if (!old || !isDirectProperty(this.usage, old) || old.value !== newProp.value) {
+        this.platformParent?.setContent(formatContent(JSON.parse(newProp.value)))
+      }
+
+      return super.update(newDefinition, newUsage)
+    }
+
+    this.watchValue(newProp)
+
+    let work: MaybePromise<void> = undefined
 
     if (!oldProp && newProp) {
       this.currentBinding = newProp
 
-      await this.applyBinding(newProp)
+      work = this.applyBinding(newProp)
     } else if (oldProp && !newProp) {
       this.removeBinding(oldProp)
 
       this.currentBinding = undefined
     } else if (oldProp && newProp && this.hasBindingChanged(oldProp, newProp)) {
-      this.removeBinding(oldProp)
-
       this.currentBinding = newProp
 
-      await this.applyBinding(newProp)
+      work = this.applyBinding(newProp)
     } else if (oldProp && newProp) {
-      await this.context.binder.rebind(
+      work = this.context.binder.rebind(
         this.context.components.getTargetFQPropertyName(this, newProp.name),
-        newProp.binding,
+        newProp,
         this.scopedParent?.fqName ?? "",
       )
     }
 
-    await super.update(newDefinition, newUsage)
+    return thenMaybe(work, () => super.update(newDefinition, newUsage))
   }
 
   public override destroy(): void {
@@ -66,63 +111,72 @@ export class Content extends Component {
       this.currentBinding = undefined
     }
 
+    this.unwatchValue()
+
     super.destroy()
-  }
-
-  private findValueProperty(properties: IComponentProperty[] | undefined): IComponentProperty | undefined {
-    if (!properties) {
-      return undefined
-    }
-
-    for (const property of properties) {
-      if (property.name === VALUE_PROPERTY) {
-        return property
-      }
-    }
-
-    return undefined
   }
 
   private hasBindingChanged(oldProp: IComponentProperty, newProp: IComponentProperty): boolean {
     return (
-      oldProp.binding.type !== newProp.binding.type ||
-      oldProp.binding.value !== newProp.binding.value ||
-      (oldProp.binding.converters ?? []).join("|") !== (newProp.binding.converters ?? []).join("|")
+      oldProp.type !== newProp.type ||
+      oldProp.value !== newProp.value ||
+      (oldProp.converters ?? []).join("|") !== (newProp.converters ?? []).join("|")
     )
   }
 
+  // Watched before binding, so the binder's first write renders as content. A
+  // value an enclosing usage sets was written before this component existed, so
+  // it is rendered once it is first watched.
+  private watchValue(property: IComponentProperty | undefined): void {
+    const isAddressed = this.context.components.collectAddressedProperties(this).includes(VALUE_PROPERTY)
+
+    if (!property && !isAddressed) {
+      this.unwatchValue()
+
+      return
+    }
+
+    if (this.watchedValue) {
+      return
+    }
+
+    this.watchedValue = this.context.components.getTargetFQPropertyName(this, VALUE_PROPERTY)
+
+    this.context.state.changed.on(this.watchedValue, this.handleStateChanged)
+
+    const value = isAddressed ? this.context.state.getValue(this.watchedValue) : undefined
+
+    if (value !== undefined) {
+      this.platformParent?.setContent(formatContent(value))
+    }
+  }
+
+  private unwatchValue(): void {
+    if (!this.watchedValue) {
+      return
+    }
+
+    this.context.state.changed.off(this.watchedValue, this.handleStateChanged)
+
+    this.watchedValue = undefined
+  }
+
   private applyBinding(property: IComponentProperty): MaybePromise<void> {
-    const targetFQPropertyName = this.context.components.getTargetFQPropertyName(this, property.name)
-
-    // Subscribe before binding so the binder's initial write renders the first
-    // value as content through this handler.
-    this.context.state.changed.on(targetFQPropertyName, this.handleStateChanged)
-
-    return this.context.binder.bind(targetFQPropertyName, property.binding, this.scopedParent?.fqName ?? "")
+    return this.context.binder.bind(
+      this.context.components.getTargetFQPropertyName(this, property.name),
+      property,
+      this.scopedParent?.fqName ?? "",
+    )
   }
 
   private removeBinding(property: IComponentProperty): void {
-    const targetFQPropertyName = this.context.components.getTargetFQPropertyName(this, property.name)
-
-    this.context.state.changed.off(targetFQPropertyName, this.handleStateChanged)
-
-    this.context.binder.unbind(targetFQPropertyName)
+    this.context.binder.unbind(
+      this.context.components.getTargetFQPropertyName(this, property.name),
+      this.scopedParent?.fqName ?? "",
+    )
   }
 
   private readonly handleStateChanged: StateChangedHandler = (_fqPropertyName, newValue) => {
-    this.platformParent?.setContent(this.normalize(newValue))
-  }
-
-  private normalize(value: unknown): string {
-    if (value === null || value === undefined) {
-      return ""
-    }
-
-    if (typeof value === "string") {
-      return value
-    }
-
-    // eslint-disable-next-line @typescript-eslint/no-base-to-string
-    return String(value)
+    this.platformParent?.setContent(formatContent(newValue))
   }
 }

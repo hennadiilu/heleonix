@@ -1,3 +1,4 @@
+import { mergeStyleKeyframes, mergeStyleRules } from "@heleonix/hx-language"
 import type { DimensionUsage, IStyleDefinition } from "@heleonix/hx-language"
 import { Merger } from "@heleonix/hx-utils"
 import { DefinitionLoader } from "../definitions/DefinitionLoader"
@@ -10,13 +11,13 @@ export class StyleDefinitionLoader extends DefinitionLoader<IStyleDefinition> {
       name: extension.name,
       usage: extension.usage,
       dimension: { ...extension.dimension },
-      rules: {},
+      rules: [],
     }
 
-    Merger.mergeDeeply(result.rules, extension.rules)
+    result.rules = mergeStyleRules(result.rules, extension.rules)
 
     if (extension.keyframes) {
-      result.keyframes = Merger.mergeDeeply(result.keyframes ?? {}, extension.keyframes)
+      result.keyframes = mergeStyleKeyframes(result.keyframes, extension.keyframes)
     }
 
     if (extension.applies) {

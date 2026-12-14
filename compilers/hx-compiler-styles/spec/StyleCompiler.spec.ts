@@ -1,12 +1,39 @@
 import { StyleCompiler } from "@heleonix/hx-compiler-styles"
+import type { IStyleDeclarations, IStyleRules } from "@heleonix/hx-language"
 
 const compiler = new StyleCompiler()
 
+function readRules(rules: IStyleRules): Record<string, Record<string, string>> {
+  const read: Record<string, Record<string, string>> = {}
+
+  for (let i = 0; i < rules.length; i += 2) {
+    const declarations = rules[i + 1] as IStyleDeclarations
+
+    read[rules[i] as string] = Object.fromEntries(
+      declarations.flatMap((part, index) => (index % 2 === 0 ? [[part, declarations[index + 1]]] : [])),
+    )
+  }
+
+  return read
+}
+
 async function compileRules(source: string): Promise<Record<string, Record<string, string>>> {
-  return (await compiler.compile(source, {}, { name: "MyComponent" })).rules
+  return readRules((await compiler.compile(source, {}, { name: "MyComponent" })).rules)
 }
 
 describe("StyleCompiler", () => {
+  describe("given rules written over several blocks", () => {
+    it("then lists each key once, followed by its declarations in the order first written", async () => {
+      const compiled = await compiler.compile(
+        "color: red; :hover { padding: 4px; } width: 8px; color: blue;",
+        {},
+        { name: "MyComponent" },
+      )
+
+      expect(compiled.rules).toEqual(["", ["color", "blue", "width", "8px"], "Hover", ["padding", "4px"]])
+    })
+  })
+
   describe("given the full README MyComponent.hxs example", () => {
     const source = `width: 8px;
 box-shadow: 10px {someProp}px {$Colors.Roles.Primary.bg};
@@ -32,7 +59,7 @@ box-shadow: 10px {someProp}px {$Colors.Roles.Primary.bg};
   @media (max-width: 600px) { color: #123; }
 }
 
-@hx-style(for: Component) {
+@hx-style(for: *) {
   background-color: {$Colors.Roles.Primary.bg};
   @media (max-width: 600px) { color: #123; }
 }`
@@ -56,8 +83,8 @@ box-shadow: 10px {someProp}px {$Colors.Roles.Primary.bg};
         "Style(for:CustomSubCmpnt.Button)&Media(query:(max-width:600px))": { color: "#123" },
         "Style(for:some.descendant)": { "background-color": "{$Colors.Roles.Primary.bg}" },
         "Style(for:some.descendant)&Media(query:(max-width:600px))": { color: "#123" },
-        "Style(for:Component)": { "background-color": "{$Colors.Roles.Primary.bg}" },
-        "Style(for:Component)&Media(query:(max-width:600px))": { color: "#123" },
+        "Style(for:*)": { "background-color": "{$Colors.Roles.Primary.bg}" },
+        "Style(for:*)&Media(query:(max-width:600px))": { color: "#123" },
       })
     })
   })
@@ -142,15 +169,33 @@ font-family: {$Type.Body.family};
     it("then emits an @hx-if rule and a keyframes timeline", async () => {
       const definition = await compiler.compile(source, {}, { name: "MyComponent" })
 
-      expect(definition.rules).toEqual({
-        "If(value:{isSaving})": { animation: "pulse {$Motion.slow} {$Motion.easeOut} infinite" },
-      })
+      expect(definition.rules).toEqual([
+        "If(value:{isSaving})",
+        ["animation", "pulse {$Motion.slow} {$Motion.easeOut} infinite"],
+      ])
       expect(definition.keyframes).toEqual({
         pulse: {
-          from: { transform: "scale(1)" },
-          "50%": { transform: "scale({pulseScale})" },
-          to: { transform: "scale(1)" },
+          from: ["transform", "scale(1)"],
+          "50%": ["transform", "scale({pulseScale})"],
+          to: ["transform", "scale(1)"],
         },
+      })
+    })
+  })
+
+  describe("given pulse qualifiers naming a control's event and property", () => {
+    const source = `@hx-on-raising(event: form.save:click) {
+  animation: pop 200ms;
+  :hover { animation: pop 400ms; }
+}
+
+@hx-on-updating(property: form.card:user.name) { transition: color 1s; color: red; }`
+
+    it("then keys their rules by the paths as written, the first ':' alone splitting name from value", async () => {
+      expect(await compileRules(source)).toEqual({
+        "OnRaising(event:form.save:click)": { animation: "pop 200ms" },
+        "OnRaising(event:form.save:click)&Hover": { animation: "pop 400ms" },
+        "OnUpdating(property:form.card:user.name)": { transition: "color 1s", color: "red" },
       })
     })
   })
@@ -168,7 +213,7 @@ usage: extend
         name: "MyComponent",
         dimension: { customer: "customer1" },
         usage: "extend",
-        rules: { Hover: { padding: "{$Spacing.sm}" } },
+        rules: ["Hover", ["padding", "{$Spacing.sm}"]],
       })
     })
   })

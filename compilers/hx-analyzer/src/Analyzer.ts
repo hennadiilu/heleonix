@@ -1,64 +1,102 @@
 import path from "node:path"
+import type { INodeLocation } from "@heleonix/hx-compiler-core"
 import { ComponentCompiler } from "@heleonix/hx-compiler-components"
 import { ConfigCompiler } from "@heleonix/hx-compiler-configs"
 import { DictionaryCompiler } from "@heleonix/hx-compiler-dictionaries"
 import { StyleCompiler } from "@heleonix/hx-compiler-styles"
 import { ThemeCompiler } from "@heleonix/hx-compiler-themes"
 import {
-  ACTION_ATTRIBUTE,
   BUILTIN_TAGS,
+  COMPONENT_PROPERTY_SEPARATOR,
+  EVENT_PATH_PATTERN,
+  CONTROL_WILDCARD,
+  HANDLED_EVENT_PATTERN,
+  HANDLED_PROPERTY_PATTERN,
   EXT_CONFIG,
   EXT_DICTIONARY,
   EXT_STYLE,
   EXT_TEMPLATE,
   EXT_THEME,
   NAME_ATTRIBUTE,
+  OVERRIDE_PROPERTY,
+  PROPERTY_NAME_SEGMENT_SEPARATOR,
+  PROPERTY_PATH_PATTERN,
   ROOT_TAG,
+  collectComponentParts,
+  matchHandledControls,
+  splitHandledPath,
   collectControlNames,
   extractParameters,
   flattenThemeTokens,
   parseBindingExpression,
   parseRuleKey,
+  formatQualifierName,
+  SCOPE_QUALIFIER,
+  stringifyQualifierUsage,
+  TIMELINE_PROPERTIES,
+  TextProperties,
 } from "@heleonix/hx-language"
 import type {
-  DimensionUsage,
   IBindingExpression,
   IComponentDefinition,
   IComponentHeader,
-  IComponentProperty,
+  IComponentMetaEntry,
+  IComponentOverride,
+  IComponentPartMetaEntry,
   IComponentUsage,
   IConfigEntryDefinition,
+  IConverterActionMetaEntry,
   IDictionaryEntryDefinition,
-  IDimension,
+  IDocsEntry,
   IMetaDocument,
   IQualifierDefinition,
+  IQualifierUsage,
   IStyleDefinition,
   IThemeMetaEntry,
 } from "@heleonix/hx-language"
 import { Diagnostics } from "./Diagnostics"
+import { createDiagnostic } from "./createDiagnostic"
+import { diagnoseThemes } from "./diagnoseThemes"
+import { formatDimensionKey } from "./formatDimensionKey"
 import type { IAnalyzerFile } from "./IAnalyzerFile"
+import type { IComponentContract } from "./IComponentContract"
 import type { IComponentInfo } from "./IComponentInfo"
+import type { IConverterActionInfo } from "./IConverterActionInfo"
+import type { IConverterContract } from "./IConverterContract"
 import type { IDiagnostic } from "./IDiagnostic"
-import type { IDiscoveredClass } from "./IDiscoveredClass"
 import type { IDiscoveredComponent } from "./IDiscoveredComponent"
 import type { IDiscoveredQualifier } from "./IDiscoveredQualifier"
+import type { IManifestEntries } from "./IManifestEntries"
 import type { IMemberType } from "./IMemberType"
-import type { IConverterActionInfo } from "./IConverterActionInfo"
+import type { IResolvedType } from "./IResolvedType"
+import type { IStateSlot } from "./IStateSlot"
+import type { IThemeFile } from "./IThemeFile"
+import type { ITypedStatePath } from "./ITypedStatePath"
+import type { IThemeLayers } from "./IThemeLayers"
 import type { ITypeProgramHost } from "./ITypeProgramHost"
+import type { ITypeRequest } from "./ITypeRequest"
+import type { ITypeResolution } from "./ITypeResolution"
+import type { IUsageFacts } from "./IUsageFacts"
+import { readConverterCall } from "./readConverterCall"
+import { StateTyping } from "./StateTyping"
 import { TypeResolver } from "./TypeResolver"
-import type { ITypeRequest } from "./TypeResolver"
+import { UsageClassifier } from "./UsageClassifier"
 
 // Namespace separator of dotted reference paths (`Buttons.save`).
 const ENTRY_SEPARATOR = "."
 
-// The builtin tag that runs an action; its `action` attribute names the action.
-const EXECUTE_TAG = "Execute"
+// Builtins that render or listen, so they mean nothing among a handler's statements.
+const NON_STATEMENT_TAGS: ReadonlySet<string> = new Set(["Content", "Children", "List", "OnAdding", "OnDestroying"])
 
-// The owner kind passed for action arguments (mutable params are in-out).
-const ACTION_OWNER = "action"
+const EVENT_PATH = new RegExp(`^${EVENT_PATH_PATTERN}$`)
 
-// A static action name (a bare identifier); anything else is a dynamic value.
-const IDENTIFIER = /^[A-Za-z_$][\w$]*$/
+const PROPERTY_PATH = new RegExp(`^${PROPERTY_PATH_PATTERN}$`)
+
+const HANDLED_EVENT = new RegExp(`^${HANDLED_EVENT_PATTERN}$`)
+
+const HANDLED_PROPERTY = new RegExp(`^${HANDLED_PROPERTY_PATTERN}$`)
+
+type LocationPart = "name" | "value" | "nameAttribute"
 
 interface IFileState {
   file: IAnalyzerFile
@@ -67,67 +105,48 @@ interface IFileState {
 }
 
 interface IFileFacts {
+  docs?: IDocsEntry
   definition?: IComponentDefinition
   header?: IComponentHeader
   dictionaryEntries?: IDictionaryEntryDefinition
+  // Dictionary files: the entries their values reference, and each entry's state parameters.
+  dictionaryReferences?: string[]
+  dictionaryParameters?: Map<string, string[]>
   configEntries?: IConfigEntryDefinition
-  theme?: IThemeFacts
-  // Style files: every `{...}` binding source in the style, by kind (theme
-  // tokens, state reads, dictionary/config references) - collected from rule
-  // keys (qualifier args), declaration values and keyframe values.
-  styleBindings?: IStyleBindings
-  // Style files: the `@hx-style(for: ...)` scope paths (each split into segments).
-  scopePaths?: string[][]
+  theme?: Omit<IThemeFile, "path" | "dimension">
+  style?: IStyleFacts
   compileError?: IDiagnostic
 }
 
-// Theme files: the theme's usage, base and flattened token space (dot-path -> value).
-interface IThemeFacts {
-  usage?: DimensionUsage
-  base?: string
-  tokens: Record<string, string>
+interface IStyleFacts {
+  // Every `{...}` binding source, by kind - from qualifier arguments,
+  // declaration values and keyframe values.
+  bindings: Record<"theme" | "state" | "dictionary" | "config", string[]>
+  // The `@hx-style(for: ...)` scope paths, each split into segments.
+  scopePaths: string[][]
+  // Each rule key's qualifier usages, and whether its rules start an animation
+  // or a transition (a theme group it applies may).
+  keys: { usages: IQualifierUsage[]; animates: boolean }[]
+  // Whether a rule declares a transition.
+  transitions: boolean
 }
 
-interface IThemeFile extends IThemeFacts {
-  // Unset for a file a dependency's meta delivers, which is never diagnosed.
-  path?: string
-  dimension: IDimension
+interface IMetaComponent extends IComponentContract {
+  docs?: string
 }
 
-// Dependencies lie below the workspace, as the sources they compile to do.
-interface IThemeLayers {
-  dependencies: IThemeFile[]
-  workspace: IThemeFile[]
-}
-
-interface IThemeToken {
-  value: string
-  file?: string
-}
-
-interface IStyleBindings {
-  theme: string[]
-  state: string[]
-  dictionary: string[]
-  config: string[]
-}
-
-interface IDeclared {
-  members: Map<string, IMemberType>
-  present: boolean
-  resolvable: boolean
-  open: boolean
+interface IHeaderOwner {
+  name: string
+  kind: "props" | "events"
+  file: string
+  text: string
 }
 
 interface IIndex {
   components: Set<string>
-  declared: Map<string, IDeclared>
-  // Hx name -> resolved param members from discovered TS classes. `null`
-  // marks a header-declared converter whose params are not type-checked (name
-  // resolution only) - it skips argument validation until it migrates to a
-  // class. An empty array means a class that genuinely takes no params.
-  converters: Map<string, IMemberType[] | null>
-  actions: Map<string, IMemberType[] | null>
+  contracts: Map<string, IComponentContract>
+  converters: Map<string, IConverterContract>
+  actions: Map<string, IMemberType[]>
   dictionaries: Map<string, Set<string>>
   configs: Map<string, IConfigEntryDefinition[]>
   // Every theme's tokens together (workspace + dependency meta): the
@@ -136,25 +155,34 @@ interface IIndex {
   themeTokens: Map<string, string>
   // Theme name -> its files, for checking each theme against its own base chain.
   themes: Map<string, IThemeLayers>
-  // Component name -> every control name in its workspace definition tree, for
-  // resolving `@hx-style(for: ...)` scope segments.
+  // Component name -> every control name in its definition tree, for resolving
+  // `@hx-style(for: ...)` scope segments.
   controlNames: Map<string, Set<string>>
+  // Component name -> what its templates (every dimension's) build in their own
+  // scope, for resolving override targets. Absent when unknown.
+  parts: Map<string, IComponentPartMetaEntry[]>
+  // Dictionary entry (`Name.entry`) -> the templates reading it, by template or style.
+  referrers: Map<string, Set<string>>
   diagnostics: IDiagnostic[]
 }
 
 export class Analyzer {
   private readonly files = new Map<string, IFileState>()
 
-  private readonly metaComponents = new Map<
-    string,
-    { members: Map<string, IMemberType>; open: boolean; docs?: string }
-  >()
+  // Where every compiled template node is written, so findings point at it.
+  private readonly locations = new WeakMap<object, INodeLocation>()
+
+  private readonly metaComponents = new Map<string, IMetaComponent>()
 
   // Control names delivered per component by dependency meta (any source), so
   // scope paths over externally-sourced components validate like workspace ones.
   private readonly metaControlNames = new Map<string, Set<string>>()
 
-  private readonly metaConverters = new Map<string, IMemberType[]>()
+  // Parts delivered per component by dependency meta (any source), so override
+  // targets into externally-sourced components validate like workspace ones.
+  private readonly metaParts = new Map<string, IComponentPartMetaEntry[]>()
+
+  private readonly metaConverters = new Map<string, IConverterContract>()
 
   private readonly metaActions = new Map<string, IMemberType[]>()
 
@@ -164,24 +192,34 @@ export class Analyzer {
   // Style-qualifier contracts delivered by dependencies (`hx.meta.json`).
   private readonly metaQualifiers = new Map<string, IQualifierDefinition>()
 
-  // Style qualifiers found by the most recent class scan, retained for editor queries.
-  private discoveredQualifiers: IDiscoveredQualifier[] = []
-
-  // Kept across analyses so each project's incremental `oldProgram` survives -
-  // the hot path when the language server re-analyzes on each edit.
+  // Kept across analyses so each project's program and what it resolved
+  // survive - the hot path when the language server re-analyzes on each edit.
   private typeResolver?: TypeResolver
 
-  // The most recent class scan, retained so editor features (completion, hover,
-  // go-to-implementation) can query converter/action locations between analyses.
-  private discovered: IDiscoveredClass[] = []
+  // What the most recent analysis found, kept for editors' and manifests' queries between analyses.
+  private resolution?: ITypeResolution
 
-  // Programmatic components (classes extending `Component<TProps, TEvents>`) from
-  // the most recent scan; their contracts feed the component index.
-  private discoveredComponents: IDiscoveredComponent[] = []
+  private typing?: StateTyping
 
-  // The most recent component contracts (workspace + native), retained so the
-  // editor can offer tag/prop completion and hover between analyses.
-  private componentInfos = new Map<string, IComponentInfo>()
+  private stateScopes = new Map<string, IStateSlot[]>()
+
+  private templateParts = new Map<string, IComponentPartMetaEntry[]>()
+
+  private controls = new Map<string, Map<string, string[]>>()
+
+  private tags = new Map<string, string[]>()
+
+  private controlNames = new Map<string, string[]>()
+
+  private themeTokens = new Map<string, string>()
+
+  private components: IComponentInfo[] = []
+
+  private converters: IConverterActionInfo[] = []
+
+  private actions: IConverterActionInfo[] = []
+
+  private qualifiers: IQualifierDefinition[] = []
 
   /** @param discoverable The source files whose classes are discovered (every project file by default). */
   public setTypeProgramHosts(hosts: readonly ITypeProgramHost[], discoverable?: (fileName: string) => boolean): void {
@@ -198,15 +236,28 @@ export class Analyzer {
 
   public addMeta(meta: IMetaDocument): void {
     for (const entry of meta.components ?? []) {
-      const existing = this.metaComponents.get(entry.name) ?? { members: new Map<string, IMemberType>(), open: false }
+      const existing = this.metaComponents.get(entry.name) ?? createContract()
 
-      for (const member of [...(entry.props ?? []), ...(entry.events ?? [])]) {
+      for (const member of entry.props ?? []) {
         existing.members.set(member.name, member)
       }
 
+      for (const event of [...(meta.events ?? []), ...(entry.events ?? [])]) {
+        existing.members.set(event.name, event)
+        existing.events.set(event.name, event)
+      }
+
       existing.open ||= entry.open ?? false
+      existing.handler ||= entry.handler ?? false
+      existing.statement ||= entry.statement ?? false
+      existing.declares ||= entry.props !== undefined || entry.events !== undefined || entry.open === true
       existing.docs ??= entry.docs
+      existing.typeParameters ??= entry.typeParameters
       this.metaComponents.set(entry.name, existing)
+
+      if (entry.parts) {
+        this.metaParts.set(entry.name, mergeParts(this.metaParts.get(entry.name), entry.parts))
+      }
 
       if (entry.controls && entry.controls.length > 0) {
         const controls = this.metaControlNames.get(entry.name) ?? new Set<string>()
@@ -220,7 +271,7 @@ export class Analyzer {
     }
 
     for (const entry of meta.converters ?? []) {
-      this.metaConverters.set(entry.name, entry.params)
+      this.metaConverters.set(entry.name, { params: entry.params, value: entry.value, result: entry.result })
     }
 
     for (const entry of meta.actions ?? []) {
@@ -228,7 +279,7 @@ export class Analyzer {
     }
 
     for (const entry of meta.themes ?? []) {
-      this.metaThemes.set(`${entry.name} ${dimensionKey(entry.dimension)}`, entry)
+      this.metaThemes.set(`${entry.name} ${formatDimensionKey(entry.dimension)}`, entry)
     }
 
     for (const entry of meta.qualifiers ?? []) {
@@ -237,71 +288,143 @@ export class Analyzer {
   }
 
   public getConverters(): IConverterActionInfo[] {
-    return this.collectConverterActionInfos("Converter", this.metaConverters)
+    return this.converters
   }
 
   public getActions(): IConverterActionInfo[] {
-    return this.collectConverterActionInfos("Action", this.metaActions)
+    return this.actions
   }
 
   public getComponents(): IComponentInfo[] {
-    return [...this.componentInfos.values()].sort((a, b) => a.name.localeCompare(b.name))
+    return this.components
   }
 
   public getQualifiers(): IQualifierDefinition[] {
-    const byName = new Map<string, IQualifierDefinition>(this.metaQualifiers)
-
-    for (const found of this.discoveredQualifiers) {
-      if (found.hasHxName) {
-        byName.set(found.name, { name: found.name, args: found.args })
-      }
-    }
-
-    return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name))
+    return this.qualifiers
   }
 
   public getThemeTokens(): Map<string, string> {
-    const tokens = new Map<string, string>()
+    return this.themeTokens
+  }
 
-    for (const entry of this.metaThemes.values()) {
-      for (const [tokenPath, value] of Object.entries(entry.tokens)) {
-        tokens.set(tokenPath, value)
-      }
-    }
+  /**
+   * Every template's state, typed - by template name, and by `joinStateScopeKey` for an inline override's template -
+   * as of the most recent analysis.
+   */
+  public getStateScopes(): Map<string, IStateSlot[]> {
+    return this.stateScopes
+  }
 
-    for (const state of this.files.values()) {
-      for (const [tokenPath, value] of Object.entries(state.facts?.theme?.tokens ?? {})) {
-        tokens.set(tokenPath, value)
-      }
-    }
-
-    return tokens
+  /** What each template file builds and what each part is given, typed, as of the most recent analysis. */
+  public getTemplateParts(): Map<string, IComponentPartMetaEntry[]> {
+    return this.templateParts
   }
 
   public getControlNames(): Map<string, string[]> {
-    const names = new Map<string, Set<string>>()
+    return this.controlNames
+  }
 
-    for (const [name, controls] of this.metaControlNames) {
-      names.set(name, new Set(controls))
+  /**
+   * What the package's own sources and classes declare, as its manifest lists it, as of the most recent analysis:
+   * every template - contract or not, a declared contract even when empty - with its typed parts, the classes declaring
+   * their names, and its themes and docs.
+   */
+  public collectManifest(): IManifestEntries {
+    const manifest: IManifestEntries = {
+      docs: [],
+      components: [],
+      converters: [],
+      actions: [],
+      themes: [],
+      qualifiers: [],
     }
 
     for (const state of this.files.values()) {
-      const definition = state.facts?.definition
+      const { file, facts } = state
 
-      if (!definition) {
-        continue
+      if (facts?.docs) {
+        manifest.docs.push(facts.docs)
       }
 
-      const controls = names.get(state.file.name) ?? new Set<string>()
+      if (facts?.definition && !facts.compileError) {
+        const entry: IComponentMetaEntry = { name: file.name, dimension: file.dimension }
+        const controls = collectControlNames(facts.definition.children ?? [])
 
-      for (const control of collectControlNames(definition.children ?? [])) {
-        controls.add(control)
+        if (facts.header?.docs) {
+          entry.docs = facts.header.docs
+        }
+
+        for (const kind of ["props", "events"] as const) {
+          const type = this.resolution?.types.get(`${file.path}|${kind}`)
+
+          if (type?.resolved) {
+            entry[kind] = type.members
+          }
+        }
+
+        if (controls.length > 0) {
+          entry.controls = controls
+        }
+
+        entry.parts = this.templateParts.get(file.path) ?? []
+        manifest.components.push(entry)
       }
 
-      names.set(state.file.name, controls)
+      if (facts?.theme) {
+        manifest.themes.push({ name: file.name, dimension: file.dimension, ...facts.theme })
+      }
     }
 
-    return new Map([...names].map(([name, controls]) => [name, [...controls]]))
+    for (const found of this.resolution?.classes ?? []) {
+      if (found.hasHxName) {
+        const entry: IConverterActionMetaEntry = { name: found.name, params: found.params }
+
+        if (found.value) {
+          entry.value = found.value
+        }
+
+        if (found.result) {
+          entry.result = found.result
+        }
+
+        ;(found.base === "Converter" ? manifest.converters : manifest.actions).push(entry)
+      }
+    }
+
+    for (const found of this.resolution?.qualifiers ?? []) {
+      if (found.hasHxName) {
+        manifest.qualifiers.push(formatQualifierEntry(found))
+      }
+    }
+
+    for (const found of this.resolution?.components ?? []) {
+      if (found.hasHxName) {
+        manifest.components.push(formatComponentEntry(found))
+      }
+    }
+
+    return manifest
+  }
+
+  /**
+   * The named controls each state scope builds (keyed as `getStateScopes`, a component no workspace template defines
+   * by its name), with the tags of the components standing there.
+   */
+  public getControls(): Map<string, Map<string, string[]>> {
+    return this.controls
+  }
+
+  /** The tags of the components each state scope builds, named or not, keyed as `getControls`. */
+  public getTags(): Map<string, string[]> {
+    return this.tags
+  }
+
+  /**
+   * The type of a path read in a state scope - its own state's, member by member, or a control's property
+   * (`card:title`) - with its docs and where its state's type comes from; `undefined` when a segment is not known.
+   */
+  public typeStatePath(key: string, statePath: string): ITypedStatePath | undefined {
+    return this.typing?.typePath(key, statePath)
   }
 
   public async analyze(): Promise<IDiagnostic[]> {
@@ -309,42 +432,95 @@ export class Analyzer {
 
     const index = this.buildIndex()
 
-    this.discoverClasses(index)
-    this.resolveHeaderTypes(index)
+    this.resolveTypes(index)
 
+    const usages = new UsageClassifier(index.contracts)
+    const programmatic = new Set(this.resolution?.components.map((component) => component.name))
     const diagnostics = [...index.diagnostics]
-    const boundAtUsage = this.collectBoundAtUsage()
 
     for (const state of this.files.values()) {
       const facts = state.facts
 
-      if (!facts) {
-        continue
-      }
-
-      if (facts.compileError) {
+      if (facts?.compileError) {
         diagnostics.push(facts.compileError)
 
         continue
       }
 
-      if (facts.definition?.children) {
-        this.diagnoseUsages(facts.definition.children, state.file.path, index, diagnostics)
-        diagnoseStateInference(facts.definition, index, boundAtUsage, state.file.path, diagnostics)
+      const definition = facts?.definition
+
+      if (!definition) {
+        continue
       }
+
+      const file = state.file.path
+      const children = definition.children ?? []
+
+      if (BUILTIN_TAGS.has(definition.tag)) {
+        diagnostics.push(
+          this.locate(
+            createDiagnostic(Diagnostics.reservedComponentName, file, `<${ROOT_TAG}`, definition.tag),
+            definition,
+            "name",
+          ),
+        )
+      }
+
+      this.diagnoseUsages(children, state.file.name, file, index, usages, diagnostics)
+      this.diagnoseDuplicateNames(children, definition.tag, file, diagnostics)
+      this.diagnoseHandlers(children, file, index, usages, programmatic, diagnostics)
     }
 
-    this.diagnoseThemeReferences(index, diagnostics)
-    this.diagnoseStyleReferences(index, diagnostics)
-    this.diagnoseStyleScopes(index, diagnostics)
-    this.diagnoseStyleState(index, boundAtUsage, diagnostics)
+    const typing = this.typeState(index, usages)
 
-    this.snapshotComponents(index)
+    diagnoseThemes(index.themes, diagnostics)
+    this.diagnoseStyles(index, typing, diagnostics)
+    this.diagnoseDictionaries(index, typing, diagnostics)
+
+    diagnostics.push(...typing.diagnose())
+    this.keepSnapshot(index, typing)
 
     return diagnostics
   }
 
-  private snapshotComponents(index: IIndex): void {
+  private typeState(index: IIndex, usages: UsageClassifier): StateTyping {
+    const templates: { name: string; file: string; usages: readonly IComponentUsage[] }[] = []
+
+    for (const state of this.files.values()) {
+      const definition = state.facts?.compileError ? undefined : state.facts?.definition
+
+      if (definition) {
+        templates.push({ name: state.file.name, file: state.file.path, usages: definition.children ?? [] })
+      }
+    }
+
+    return new StateTyping({
+      templates,
+      contracts: index.contracts,
+      parts: index.parts,
+      converters: index.converters,
+      actions: index.actions,
+      usages,
+      readConfigValue: (reference) => resolveConfigValue(reference, index.configs),
+      locate: (diagnostic, node, part) => this.locate(diagnostic, node, part),
+    })
+  }
+
+  private keepSnapshot(index: IIndex, typing: StateTyping): void {
+    this.typing = typing
+    this.stateScopes = typing.collectScopes()
+    this.templateParts = typing.collectTemplateParts()
+    this.controls = typing.collectControls()
+    this.tags = typing.collectTags()
+    this.controlNames = new Map([...index.controlNames].map(([name, controls]) => [name, [...controls]]))
+    this.themeTokens = index.themeTokens
+    this.components = this.collectComponentInfos(index, typing.collectRaisedEvents())
+    this.converters = this.collectConverterActionInfos("Converter", this.metaConverters, (contract) => contract.params)
+    this.actions = this.collectConverterActionInfos("Action", this.metaActions, (params) => params)
+    this.qualifiers = this.collectQualifiers()
+  }
+
+  private collectComponentInfos(index: IIndex, raised: ReadonlyMap<string, IMemberType[]>): IComponentInfo[] {
     const docs = new Map<string, string>()
 
     for (const [name, contract] of this.metaComponents) {
@@ -362,24 +538,26 @@ export class Analyzer {
     }
 
     // Programmatic components carry docs and a source location (class file).
-    const locations = new Map<string, IDiscoveredComponent>()
+    const located = new Map(this.resolution?.components.map((component) => [component.name, component]))
 
-    for (const component of this.discoveredComponents) {
-      locations.set(component.name, component)
-
+    for (const component of located.values()) {
       if (component.docs) {
         docs.set(component.name, component.docs)
       }
     }
 
-    this.componentInfos = new Map()
+    const infos: IComponentInfo[] = []
 
     for (const name of index.components) {
-      const declared = index.declared.get(name)
+      const contract = index.contracts.get(name)
       const info: IComponentInfo = {
         name,
-        open: declared?.open ?? false,
-        members: [...(declared?.members.values() ?? [])],
+        open: contract?.open ?? false,
+        members: [...(contract?.members.values() ?? [])],
+        events: [
+          ...(contract?.events.values() ?? []),
+          ...(raised.get(name) ?? []).filter((event) => !contract?.events.has(event.name)),
+        ],
       }
 
       const summary = docs.get(name)
@@ -388,7 +566,7 @@ export class Analyzer {
         info.docs = summary
       }
 
-      const location = locations.get(name)
+      const location = located.get(name)
 
       if (location) {
         info.file = location.file
@@ -396,43 +574,56 @@ export class Analyzer {
         info.character = location.character
       }
 
-      this.componentInfos.set(name, info)
+      infos.push(info)
     }
+
+    return infos.sort((a, b) => a.name.localeCompare(b.name))
   }
 
-  private collectBoundAtUsage(): Map<string, Set<string>> {
-    const result = new Map<string, Set<string>>()
+  private collectQualifiers(): IQualifierDefinition[] {
+    const byName = new Map<string, IQualifierDefinition>(this.metaQualifiers)
 
-    const walk = (usages: readonly IComponentUsage[]): void => {
-      for (const usage of usages) {
-        for (const property of usage.properties ?? []) {
-          if (!property.name.includes(".") && property.name !== NAME_ATTRIBUTE) {
-            const slots = result.get(usage.tag) ?? new Set<string>()
-
-            slots.add(property.name)
-            result.set(usage.tag, slots)
-          }
-        }
-
-        if (usage.children) {
-          walk(usage.children)
-        }
-
-        for (const override of usage.overrides ?? []) {
-          if (override.children) {
-            walk(override.children)
-          }
-        }
+    for (const found of this.resolution?.qualifiers ?? []) {
+      if (found.hasHxName) {
+        byName.set(found.name, formatQualifierEntry(found))
       }
     }
 
-    for (const state of this.files.values()) {
-      if (state.facts?.definition?.children) {
-        walk(state.facts.definition.children)
+    return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name))
+  }
+
+  // Discovered classes win over meta entries of the same name and add a source
+  // location + docs for go-to-implementation and hover.
+  private collectConverterActionInfos<T>(
+    base: "Converter" | "Action",
+    meta: ReadonlyMap<string, T>,
+    readParams: (entry: T) => IMemberType[],
+  ): IConverterActionInfo[] {
+    const byName = new Map<string, IConverterActionInfo>()
+
+    for (const [name, entry] of meta) {
+      byName.set(name, { name, params: readParams(entry) })
+    }
+
+    for (const found of this.resolution?.classes ?? []) {
+      if (found.hasHxName && found.base === base) {
+        const info: IConverterActionInfo = {
+          name: found.name,
+          params: found.params,
+          file: found.file,
+          line: found.line,
+          character: found.character,
+        }
+
+        if (found.docs) {
+          info.docs = found.docs
+        }
+
+        byName.set(found.name, info)
       }
     }
 
-    return result
+    return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name))
   }
 
   private async compileDirty(): Promise<void> {
@@ -442,37 +633,45 @@ export class Analyzer {
       }
 
       state.dirty = false
-      state.facts = await compileFacts(state.file)
+      state.facts = await compileFacts(state.file, this.locations)
     }
   }
 
   private buildIndex(): IIndex {
     const index: IIndex = {
       components: new Set(),
-      declared: new Map(),
-      converters: new Map(),
-      actions: new Map(),
+      contracts: new Map(),
+      converters: new Map(this.metaConverters),
+      actions: new Map(this.metaActions),
       dictionaries: new Map(),
       configs: new Map(),
-      themeTokens: this.getThemeTokens(),
-      themes: this.themeLayers(),
+      themeTokens: this.collectThemeTokens(),
+      themes: this.collectThemeLayers(),
       controlNames: new Map(),
+      parts: new Map(),
+      referrers: new Map(),
       diagnostics: [],
     }
 
     // Meta components carry pre-resolved member contracts (from a dependency's
     // build): they are recognized as tags and their props are validated here,
     // without re-resolving the dependency's TypeScript sources.
-    for (const [name, contract] of this.metaComponents) {
+    for (const [name, meta] of this.metaComponents) {
+      const contract = getContract(index, name)
+
       index.components.add(name)
+      contract.declares = meta.declares
+      contract.open = meta.open
+      contract.handler = meta.handler
+      contract.statement = meta.statement
+      contract.typeParameters = meta.typeParameters
 
-      const declared = getDeclared(index, name)
+      for (const [memberName, member] of meta.members) {
+        contract.members.set(memberName, member)
+      }
 
-      declared.present = true
-      declared.open = contract.open
-
-      for (const [memberName, member] of contract.members) {
-        declared.members.set(memberName, member)
+      for (const [eventName, event] of meta.events) {
+        contract.events.set(eventName, event)
       }
     }
 
@@ -480,12 +679,8 @@ export class Analyzer {
       index.controlNames.set(name, new Set(controls))
     }
 
-    for (const [name, params] of this.metaConverters) {
-      index.converters.set(name, params)
-    }
-
-    for (const [name, params] of this.metaActions) {
-      index.actions.set(name, params)
+    for (const [name, parts] of this.metaParts) {
+      addParts(index, name, parts)
     }
 
     for (const state of this.files.values()) {
@@ -507,6 +702,7 @@ export class Analyzer {
         }
 
         index.controlNames.set(name, controls)
+        addParts(index, name, collectComponentParts(facts.definition.children ?? []))
       }
 
       if (facts.dictionaryEntries) {
@@ -530,21 +726,36 @@ export class Analyzer {
     return index
   }
 
-  private themeLayers(): Map<string, IThemeLayers> {
+  private collectThemeTokens(): Map<string, string> {
+    const tokens = new Map<string, string>()
+
+    for (const entry of this.metaThemes.values()) {
+      for (const [tokenPath, value] of Object.entries(entry.tokens)) {
+        tokens.set(tokenPath, value)
+      }
+    }
+
+    for (const state of this.files.values()) {
+      for (const [tokenPath, value] of Object.entries(state.facts?.theme?.tokens ?? {})) {
+        tokens.set(tokenPath, value)
+      }
+    }
+
+    return tokens
+  }
+
+  private collectThemeLayers(): Map<string, IThemeLayers> {
     const themes = new Map<string, IThemeLayers>()
 
     const layersOf = (name: string): IThemeLayers => {
-      const existing = themes.get(name)
+      let layers = themes.get(name)
 
-      if (existing) {
-        return existing
+      if (!layers) {
+        layers = { dependencies: [], workspace: [] }
+        themes.set(name, layers)
       }
 
-      const created: IThemeLayers = { dependencies: [], workspace: [] }
-
-      themes.set(name, created)
-
-      return created
+      return layers
     }
 
     for (const entry of this.metaThemes.values()) {
@@ -562,414 +773,631 @@ export class Analyzer {
     return themes
   }
 
-  private discoverClasses(index: IIndex): void {
-    const resolver = this.typeResolver
+  // One resolution per analysis: the classes the projects declare and every
+  // template's `props:`/`events:` text, typed by the program of its project.
+  private resolveTypes(index: IIndex): void {
+    if (!this.typeResolver) {
+      this.resolution = undefined
 
-    if (!resolver) {
       return
     }
 
-    this.discovered = resolver.discover()
-    this.discoveredQualifiers = resolver.getQualifiers()
-    this.discoveredComponents = resolver.getComponents()
+    const requests: ITypeRequest[] = []
+    const owners = new Map<string, IHeaderOwner>()
 
-    for (const found of this.discovered) {
-      if (!found.hasHxName) {
-        index.diagnostics.push(
-          createDiagnostic(
-            Diagnostics.missingHxName,
-            found.file,
-            found.className,
-            found.className,
-            found.base.toLowerCase(),
-          ),
-        )
+    for (const state of this.files.values()) {
+      const header = state.facts?.compileError ? undefined : state.facts?.header
 
-        continue
+      for (const kind of ["props", "events"] as const) {
+        const text = header?.[kind]
+
+        if (text) {
+          const id = `${state.file.path}|${kind}`
+
+          requests.push({ id, dir: path.dirname(state.file.path), typeText: text })
+          owners.set(id, { name: state.file.name, kind, file: state.file.path, text })
+        }
       }
-
-      const pool = found.base === "Converter" ? index.converters : index.actions
-
-      pool.set(found.name, found.params)
     }
 
-    for (const qualifier of this.discoveredQualifiers) {
+    this.resolution = this.typeResolver.resolve(requests)
+    this.registerClasses(this.resolution, index)
+    this.registerHeaderTypes(this.resolution.types, owners, index)
+  }
+
+  private registerClasses(resolution: ITypeResolution, index: IIndex): void {
+    const reportMissingName = (
+      found: { file: string; className: string; line: number; character: number },
+      kind: string,
+    ): void => {
+      index.diagnostics.push({
+        ...createDiagnostic(Diagnostics.missingHxName, found.file, found.className, found.className, kind),
+        line: found.line,
+        character: found.character,
+      })
+    }
+
+    for (const found of resolution.classes) {
+      if (!found.hasHxName) {
+        reportMissingName(found, found.base.toLowerCase())
+      } else if (found.base === "Converter") {
+        index.converters.set(found.name, { params: found.params, value: found.value, result: found.result })
+      } else {
+        index.actions.set(found.name, found.params)
+      }
+    }
+
+    for (const qualifier of resolution.qualifiers) {
       if (!qualifier.hasHxName) {
-        index.diagnostics.push(
-          createDiagnostic(
-            Diagnostics.missingHxName,
-            qualifier.file,
-            qualifier.className,
-            qualifier.className,
-            "style qualifier",
-          ),
-        )
+        reportMissingName(qualifier, "style qualifier")
       }
     }
 
     // Programmatic components are recognized tags; their props/events form a
     // closed contract (like a `*.hxm` frontmatter), validated only when declared
     // so a contract-less class stays gradual rather than rejecting every prop.
-    for (const component of this.discoveredComponents) {
+    for (const component of resolution.components) {
       if (!component.hasHxName) {
+        reportMissingName(component, "component")
+
+        continue
+      }
+
+      const contract = getContract(index, component.name)
+
+      index.components.add(component.name)
+      contract.handler = component.handler
+      contract.statement = component.statement
+
+      if (component.parts) {
+        addParts(index, component.name, component.parts)
+      }
+
+      if (component.typeParameters) {
+        contract.typeParameters = component.typeParameters
+      }
+
+      for (const member of component.functionProps) {
+        index.diagnostics.push({
+          ...createDiagnostic(Diagnostics.functionProp, member.file, member.name, member.path, component.name),
+          line: member.line,
+          character: member.character,
+        })
+      }
+
+      if (component.props.length === 0 && component.events.length === 0 && !component.open) {
+        continue
+      }
+
+      contract.declares = true
+      contract.open = component.open
+
+      for (const member of [...component.props, ...component.events]) {
+        contract.members.set(member.name, member)
+      }
+
+      for (const event of component.events) {
+        contract.events.set(event.name, event)
+      }
+    }
+  }
+
+  // A header whose text does not resolve leaves its component unchecked rather
+  // than every usage reported.
+  private registerHeaderTypes(
+    types: ReadonlyMap<string, IResolvedType>,
+    owners: ReadonlyMap<string, IHeaderOwner>,
+    index: IIndex,
+  ): void {
+    const unresolved = new Set<string>()
+
+    for (const [id, owner] of owners) {
+      const contract = getContract(index, owner.name)
+      const result = types.get(id)
+
+      if (!result?.resolved) {
+        unresolved.add(owner.name)
         index.diagnostics.push(
-          createDiagnostic(
-            Diagnostics.missingHxName,
-            component.file,
-            component.className,
-            component.className,
-            "component",
+          this.locateInHeader(
+            createDiagnostic(Diagnostics.unresolvedPropsType, owner.file, owner.text, owner.name),
+            owner.text,
           ),
         )
 
         continue
       }
 
-      index.components.add(component.name)
-
-      if (component.props.length === 0 && component.events.length === 0) {
-        continue
-      }
-
-      const declared = getDeclared(index, component.name)
-
-      declared.present = true
-      declared.resolvable = true
-
-      for (const member of [...component.props, ...component.events]) {
-        declared.members.set(member.name, member)
-      }
-    }
-  }
-
-  private collectConverterActionInfos(
-    base: "Converter" | "Action",
-    meta: Map<string, IMemberType[]>,
-  ): IConverterActionInfo[] {
-    const byName = new Map<string, IConverterActionInfo>()
-
-    for (const [name, params] of meta) {
-      byName.set(name, { name, params })
-    }
-
-    // Discovered classes win over meta entries of the same name and add a
-    // source location + docs for go-to-implementation and hover.
-    for (const found of this.discovered) {
-      if (found.hasHxName && found.base === base) {
-        const info: IConverterActionInfo = {
-          name: found.name,
-          params: found.params,
-          file: found.file,
-          line: found.line,
-          character: found.character,
-        }
-
-        if (found.docs) {
-          info.docs = found.docs
-        }
-
-        byName.set(found.name, info)
-      }
-    }
-
-    return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name))
-  }
-
-  private resolveHeaderTypes(index: IIndex): void {
-    const resolver = this.typeResolver
-
-    if (!resolver) {
-      return
-    }
-
-    const requests: ITypeRequest[] = []
-    const owners = new Map<string, { name: string; kind: "props" | "events"; file: string; text: string }>()
-
-    for (const state of this.files.values()) {
-      const facts = state.facts
-
-      if (!facts || facts.compileError || !facts.header) {
-        continue
-      }
-
-      const dir = path.dirname(state.file.path)
-
-      for (const kind of ["props", "events"] as const) {
-        const text = facts.header[kind]
-
-        if (!text) {
-          continue
-        }
-
-        const id = `${state.file.path}|${kind}`
-
-        requests.push({ id, dir, typeText: text })
-        owners.set(id, { name: state.file.name, kind, file: state.file.path, text })
-      }
-    }
-
-    if (requests.length === 0) {
-      return
-    }
-
-    const resolved = resolver.resolve(requests)
-
-    for (const [id, owner] of owners) {
-      const declared = getDeclared(index, owner.name)
-
-      declared.present = true
-
-      const result = resolved.get(id)
-
-      if (!result || !result.resolved) {
-        declared.resolvable = false
-        index.diagnostics.push(createDiagnostic(Diagnostics.unresolvedPropsType, owner.file, owner.text, owner.name))
-
-        continue
-      }
+      contract.declares = true
 
       for (const member of result.members) {
-        declared.members.set(member.name, member)
+        contract.members.set(member.name, member)
 
-        if (member.isFunction && owner.kind === "props") {
-          index.diagnostics.push(
-            createDiagnostic(Diagnostics.functionProp, owner.file, member.name, member.name, owner.name),
-          )
+        if (owner.kind === "events") {
+          contract.events.set(member.name, member)
         }
       }
+
+      for (const functionPath of owner.kind === "props" ? (result.functions ?? []) : []) {
+        const subject = functionPath.split(PROPERTY_NAME_SEGMENT_SEPARATOR)[0].replace(/\[\]$/, "")
+
+        index.diagnostics.push(
+          this.locateInHeader(
+            createDiagnostic(Diagnostics.functionProp, owner.file, subject, functionPath, owner.name),
+            owner.text,
+          ),
+        )
+      }
+    }
+
+    for (const name of unresolved) {
+      getContract(index, name).declares = false
     }
   }
 
+  // References - components, dictionary and config entries, converters, actions -
+  // each resolved by name; what they give and take is the typing's to check.
   private diagnoseUsages(
     usages: readonly IComponentUsage[],
+    owner: string,
     file: string,
     index: IIndex,
+    classifier: UsageClassifier,
     diagnostics: IDiagnostic[],
   ): void {
     for (const usage of usages) {
       if (!BUILTIN_TAGS.has(usage.tag) && !index.components.has(usage.tag)) {
-        diagnostics.push(createDiagnostic(Diagnostics.unknownComponent, file, usage.tag, usage.tag))
+        diagnostics.push(
+          this.locate(createDiagnostic(Diagnostics.unknownComponent, file, usage.tag, usage.tag), usage, "name"),
+        )
       }
 
-      if (usage.tag === EXECUTE_TAG) {
-        this.diagnoseExecute(usage, file, index, diagnostics)
-      } else {
-        const declared = index.declared.get(usage.tag)
+      for (const property of TextProperties.read(usage)) {
+        this.diagnoseReferences(property, property, owner, file, index, diagnostics)
+      }
 
-        for (const property of usage.properties ?? []) {
-          this.diagnoseBinding(property.binding, file, index, diagnostics)
+      const call = classifier.classify(usage).call
 
-          if (declared?.present && declared.resolvable) {
-            diagnoseProp(property, declared, usage.tag, file, index, diagnostics)
-          }
-        }
+      if (call?.named && call.action !== undefined && !index.actions.has(call.action)) {
+        diagnostics.push(
+          this.locate(createDiagnostic(Diagnostics.unknownAction, file, call.action, call.action), call.named, "value"),
+        )
       }
 
       for (const override of usage.overrides ?? []) {
-        this.diagnoseOverride(override, file, index, diagnostics)
+        this.diagnoseOverride(override, owner, file, index, classifier, diagnostics)
       }
 
       if (usage.children) {
-        this.diagnoseUsages(usage.children, file, index, diagnostics)
+        this.diagnoseUsages(usage.children, owner, file, index, classifier, diagnostics)
       }
     }
   }
 
+  // A name, quoted or bare, resolves directly to a component; dictionary/config
+  // forms resolve through their entry values (validated as ordinary references).
   private diagnoseOverride(
-    override: { target: string; binding?: { type: string; value: string }; children?: IComponentUsage[] },
+    override: IComponentOverride,
+    owner: string,
     file: string,
     index: IIndex,
+    classifier: UsageClassifier,
     diagnostics: IDiagnostic[],
   ): void {
     const binding = override.binding
 
-    // A bare name resolves directly to a component; dictionary/config forms
-    // resolve through their entry values (validated as ordinary references).
-    if (binding) {
-      if (binding.type === "state" && binding.value && !index.components.has(binding.value)) {
+    if (binding?.type === "state" || binding?.type === "literal") {
+      const name = binding.type === "literal" ? parseJson(binding.value) : binding.value
+
+      if (typeof name === "string" && name && !index.components.has(name)) {
         diagnostics.push(
-          createDiagnostic(Diagnostics.unknownOverrideComponent, file, binding.value, binding.value, override.target),
+          this.locate(
+            createDiagnostic(Diagnostics.unknownOverrideComponent, file, name, name, override.target),
+            override,
+            "value",
+          ),
         )
-      } else if (binding.type !== "state") {
-        this.diagnoseBinding(binding, file, index, diagnostics)
       }
+    } else if (binding) {
+      this.diagnoseReferences(binding, override, owner, file, index, diagnostics)
     }
 
     if (override.children) {
-      this.diagnoseUsages(override.children, file, index, diagnostics)
+      this.diagnoseUsages(override.children, owner, file, index, classifier, diagnostics)
     }
   }
 
-  private diagnoseBinding(
-    binding: { type: string; value: string; converters?: string[] },
+  private diagnoseReferences(
+    binding: IBindingExpression,
+    node: object | undefined,
+    owner: string | undefined,
     file: string,
     index: IIndex,
     diagnostics: IDiagnostic[],
   ): void {
-    if (binding.converters) {
-      this.diagnoseConverters(binding.converters, file, index, diagnostics)
+    for (const segment of binding.converters ?? []) {
+      const call = readConverterCall(segment)
+
+      if ("error" in call) {
+        diagnostics.push(
+          this.locate(
+            createDiagnostic(Diagnostics.invalidConverterCall, file, segment.trim(), call.error),
+            node,
+            "value",
+          ),
+        )
+
+        continue
+      }
+
+      if (!index.converters.has(call.name)) {
+        diagnostics.push(
+          this.locate(createDiagnostic(Diagnostics.unknownConverter, file, call.name, call.name), node, "value"),
+        )
+      }
+
+      for (const argument of Object.values(call.args)) {
+        this.diagnoseReferences(argument, node, owner, file, index, diagnostics)
+      }
     }
 
-    switch (binding.type) {
-      case "dictionary": {
-        if (!resolveEntryRef(binding.value, index.dictionaries)) {
-          diagnostics.push(
+    if (binding.type === "dictionary") {
+      if (owner !== undefined) {
+        const readers = index.referrers.get(binding.value) ?? new Set<string>()
+
+        readers.add(owner)
+        index.referrers.set(binding.value, readers)
+      }
+
+      if (!resolveEntryRef(binding.value, index.dictionaries)) {
+        diagnostics.push(
+          this.locate(
             createDiagnostic(Diagnostics.unknownDictionaryEntry, file, `@${binding.value}`, binding.value),
-          )
-        }
-
-        break
+            node,
+            "value",
+          ),
+        )
       }
-      case "config": {
-        if (!resolveConfigRef(binding.value, index.configs)) {
-          diagnostics.push(createDiagnostic(Diagnostics.unknownConfigEntry, file, `#${binding.value}`, binding.value))
-        }
-
-        break
-      }
-    }
-  }
-
-  private diagnoseConverters(
-    converters: readonly string[],
-    file: string,
-    index: IIndex,
-    diagnostics: IDiagnostic[],
-  ): void {
-    for (const segment of converters) {
-      const match = /^([\w$]+)\s*(?:\(([\s\S]*)\))?\s*$/.exec(segment.trim())
-
-      if (!match) {
-        continue
-      }
-
-      const name = match[1]
-
-      if (!index.converters.has(name)) {
-        diagnostics.push(createDiagnostic(Diagnostics.unknownConverter, file, name, name))
-
-        continue
-      }
-
-      this.diagnoseNamedArgs(
-        match[2] ?? "",
-        index.converters.get(name) ?? null,
-        name,
-        "converter",
-        Diagnostics.unknownConverterArgument,
-        Diagnostics.missingConverterArgument,
-        file,
-        index,
-        diagnostics,
+    } else if (binding.type === "config" && !resolveConfigRef(binding.value, index.configs)) {
+      diagnostics.push(
+        this.locate(
+          createDiagnostic(Diagnostics.unknownConfigEntry, file, `#${binding.value}`, binding.value),
+          node,
+          "value",
+        ),
       )
     }
   }
 
-  private diagnoseNamedArgs(
-    argText: string,
-    members: IMemberType[] | null,
-    ownerName: string,
-    ownerKind: string,
-    unknownArg: (typeof Diagnostics)[keyof typeof Diagnostics],
-    missingArg: (typeof Diagnostics)[keyof typeof Diagnostics],
+  // Every control of a template counts, whatever wraps it - content passed into
+  // a component included - except an inline override's, a template of its own.
+  private diagnoseDuplicateNames(
+    usages: readonly IComponentUsage[],
+    owner: string,
     file: string,
-    index: IIndex,
     diagnostics: IDiagnostic[],
   ): void {
-    const pairs = parseNamedArgs(argText).map((argument) => ({
-      name: argument.name,
-      binding: parseBindingExpression(argument.value),
-    }))
+    const named = new Map<string, IComponentUsage[]>()
+    const overrides: IComponentOverride[] = []
 
-    this.diagnoseArgBindings(pairs, members, ownerName, ownerKind, unknownArg, missingArg, file, index, diagnostics)
-  }
-
-  private diagnoseArgBindings(
-    pairs: readonly { name: string; binding: IBindingExpression }[],
-    members: IMemberType[] | null,
-    ownerName: string,
-    ownerKind: string,
-    unknownArg: (typeof Diagnostics)[keyof typeof Diagnostics],
-    missingArg: (typeof Diagnostics)[keyof typeof Diagnostics],
-    file: string,
-    index: IIndex,
-    diagnostics: IDiagnostic[],
-  ): void {
-    const byName = members ? new Map(members.map((member) => [member.name, member])) : undefined
-    const provided = new Set<string>()
-    const ownerDesc = `${ownerKind} '${ownerName}'`
-
-    for (const { name, binding } of pairs) {
-      provided.add(name)
-      this.diagnoseBinding(binding, file, index, diagnostics)
-
-      if (!byName) {
-        continue
-      }
-
-      const member = byName.get(name)
-
-      if (!member) {
-        diagnostics.push(createDiagnostic(unknownArg, file, name, name, ownerName))
-
-        continue
-      }
-
-      // A mutable action parameter is in-out: it writes back, so it must bind a
-      // writable state/prop path. `readonly` parameters are inputs (any source).
-      if (ownerKind === ACTION_OWNER && !member.readonly) {
-        if (binding.type !== "state" || !binding.value) {
-          diagnostics.push(
-            createDiagnostic(Diagnostics.inOutNotWritable, file, name, name, ownerName, formatSource(binding)),
-          )
+    const collect = (list: readonly IComponentUsage[]): void => {
+      for (const usage of list) {
+        if (usage.name !== undefined) {
+          named.set(usage.name, [...(named.get(usage.name) ?? []), usage])
         }
 
+        collect(usage.children ?? [])
+        overrides.push(...(usage.overrides ?? []))
+      }
+    }
+
+    collect(usages)
+
+    for (const [name, uses] of named) {
+      for (const usage of uses.length > 1 ? uses : []) {
+        diagnostics.push(
+          this.locate(
+            createDiagnostic(Diagnostics.duplicateControlName, file, `${NAME_ATTRIBUTE}="${name}"`, name, owner),
+            usage,
+            "nameAttribute",
+          ),
+        )
+      }
+    }
+
+    for (const override of overrides) {
+      if (override.children) {
+        this.diagnoseDuplicateNames(
+          override.children,
+          `${override.target}${COMPONENT_PROPERTY_SEPARATOR}${OVERRIDE_PROPERTY}`,
+          file,
+          diagnostics,
+        )
+      }
+    }
+  }
+
+  // A programmatic component may act as it is built, like a statement; a
+  // template or an element only renders.
+  private diagnoseHandlers(
+    usages: readonly IComponentUsage[],
+    file: string,
+    index: IIndex,
+    classifier: UsageClassifier,
+    programmatic: ReadonlySet<string>,
+    diagnostics: IDiagnostic[],
+    handler?: string,
+  ): void {
+    for (const usage of usages) {
+      const contract = index.contracts.get(usage.tag)
+      const facts = classifier.classify(usage)
+
+      this.diagnoseNamedTexts(usage, facts, file, diagnostics)
+
+      if (contract?.handler) {
+        this.diagnoseSelfUpdates(usage, facts, file, index, classifier, diagnostics)
+      }
+
+      const isStatement =
+        !contract?.handler &&
+        !NON_STATEMENT_TAGS.has(usage.tag) &&
+        (BUILTIN_TAGS.has(usage.tag) || programmatic.has(usage.tag) || contract?.statement === true)
+
+      if (handler !== undefined && !isStatement) {
+        diagnostics.push(
+          this.locate(
+            createDiagnostic(Diagnostics.nonStatementInHandler, file, usage.tag, usage.tag, handler),
+            usage,
+            "name",
+          ),
+        )
+
         continue
       }
 
-      diagnoseMemberValue(binding, member, name, ownerDesc, file, index, diagnostics)
-    }
+      if (usage.children) {
+        this.diagnoseHandlers(
+          usage.children,
+          file,
+          index,
+          classifier,
+          programmatic,
+          diagnostics,
+          contract?.handler ? usage.tag : handler,
+        )
+      }
 
-    for (const member of members ?? []) {
-      if (!member.optional && !provided.has(member.name)) {
-        diagnostics.push(createDiagnostic(missingArg, file, member.name, member.name, ownerName))
+      for (const override of usage.overrides ?? []) {
+        if (override.children) {
+          this.diagnoseHandlers(override.children, file, index, classifier, programmatic, diagnostics)
+        }
       }
     }
   }
 
-  private diagnoseExecute(usage: IComponentUsage, file: string, index: IIndex, diagnostics: IDiagnostic[]): void {
-    const properties = usage.properties ?? []
-    const actionProp = properties.find((property) => property.name === ACTION_ATTRIBUTE)
-    const name = actionProp ? extractStaticName(actionProp.binding) : undefined
+  // Only static text names a path or an event before the template runs.
+  private diagnoseNamedTexts(
+    usage: IComponentUsage,
+    facts: IUsageFacts,
+    file: string,
+    diagnostics: IDiagnostic[],
+  ): void {
+    for (const { role, value, property } of facts.roleTexts) {
+      const text = String(value)
 
-    if (!name || !IDENTIFIER.test(name)) {
-      return
+      if (
+        (role === "eventPath" && (typeof value !== "string" || !EVENT_PATH.test(value))) ||
+        (role === "eventPattern" && (typeof value !== "string" || !HANDLED_EVENT.test(value)))
+      ) {
+        diagnostics.push(
+          this.locate(createDiagnostic(Diagnostics.invalidHandledEvent, file, text, text), property, "value"),
+        )
+      } else if (
+        ((role === "statePath" || role === "stateTarget") &&
+          (typeof value !== "string" || !PROPERTY_PATH.test(value))) ||
+        (role === "statePattern" && (typeof value !== "string" || !HANDLED_PROPERTY.test(value)))
+      ) {
+        diagnostics.push(
+          this.locate(
+            createDiagnostic(Diagnostics.invalidPropertyPath, file, text, text, `'<${usage.tag}>'`),
+            property,
+            "value",
+          ),
+        )
+      }
     }
-
-    if (!index.actions.has(name)) {
-      diagnostics.push(createDiagnostic(Diagnostics.unknownAction, file, name, name))
-
-      return
-    }
-
-    const pairs = properties
-      .filter((property) => property !== actionProp && property.name !== NAME_ATTRIBUTE)
-      .map((property) => ({ name: property.name, binding: property.binding }))
-
-    this.diagnoseArgBindings(
-      pairs,
-      index.actions.get(name) ?? null,
-      name,
-      ACTION_OWNER,
-      Diagnostics.unknownActionArgument,
-      Diagnostics.missingActionArgument,
-      file,
-      index,
-      diagnostics,
-    )
   }
 
-  private diagnoseThemeReferences(index: IIndex, diagnostics: IDiagnostic[]): void {
+  // A path written inside a handled one, or holding it, changes it - a handled
+  // path reaching the written one through its names, tags or wildcards.
+  private diagnoseSelfUpdates(
+    handler: IComponentUsage,
+    facts: IUsageFacts,
+    file: string,
+    index: IIndex,
+    classifier: UsageClassifier,
+    diagnostics: IDiagnostic[],
+  ): void {
+    const watched = readHandledPaths(facts)
+
+    if (watched.length === 0) {
+      return
+    }
+
+    for (const written of collectWrittenPaths(handler.children ?? [], index, classifier)) {
+      for (const handled of watched) {
+        if (isWrittenInto(written.path, handled)) {
+          diagnostics.push(
+            this.locate(
+              createDiagnostic(Diagnostics.selfUpdatingHandler, file, written.path, written.path, handled, handler.tag),
+              written.node,
+              "value",
+            ),
+          )
+        }
+      }
+    }
+  }
+
+  // A style reads its component's state, dictionaries and configs as the
+  // component's template does, and a qualifier argument naming a path or an
+  // event as static text is checked as a template's own would be.
+  private diagnoseStyles(index: IIndex, typing: StateTyping, diagnostics: IDiagnostic[]): void {
+    const qualifiers = new Map(this.collectQualifiers().map((qualifier) => [qualifier.name, qualifier]))
+    const styles = [...this.files.values()].flatMap(({ file, facts }) =>
+      facts?.style && !facts.compileError ? [{ file, style: facts.style }] : [],
+    )
+    const transitioned = new Set(styles.filter(({ style }) => style.transitions).map(({ file }) => file.name))
+
+    for (const { file, style } of styles) {
+      for (const ref of style.bindings.theme) {
+        if (!index.themeTokens.has(ref)) {
+          diagnostics.push(createDiagnostic(Diagnostics.unknownThemeToken, file.path, `{$${ref}}`, `{$${ref}}`))
+        }
+      }
+
+      for (const value of style.bindings.dictionary) {
+        this.diagnoseReferences({ type: "dictionary", value }, undefined, file.name, file.path, index, diagnostics)
+      }
+
+      for (const value of style.bindings.config) {
+        this.diagnoseReferences({ type: "config", value }, undefined, undefined, file.path, index, diagnostics)
+      }
+
+      for (const statePath of style.bindings.state) {
+        this.diagnoseStyleStatePath(typing, file, statePath, diagnostics)
+      }
+
+      this.diagnoseStyleScopes(file, style.scopePaths, index, typing, diagnostics)
+      this.diagnoseStyleQualifiers(file, style, qualifiers, transitioned.has(file.name), typing, diagnostics)
+    }
+  }
+
+  // A scope path steps one template level a segment, as names do in a template;
+  // a component no workspace template defines is checked against the control
+  // names its manifest lists.
+  private diagnoseStyleScopes(
+    file: IAnalyzerFile,
+    scopePaths: readonly string[][],
+    index: IIndex,
+    typing: StateTyping,
+    diagnostics: IDiagnostic[],
+  ): void {
+    const controls = index.controlNames.get(file.name)
+    const isType = (name: string): boolean => index.components.has(name) || BUILTIN_TAGS.has(name)
+
+    for (const scopePath of scopePaths) {
+      const unmatched = typing.findUnmatchedScopeSegment(file.name, scopePath, isType)
+      const missing =
+        unmatched === null
+          ? scopePath.filter(
+              (segment) => segment !== CONTROL_WILDCARD && controls && !controls.has(segment) && !isType(segment),
+            )
+          : unmatched === undefined
+            ? []
+            : [unmatched]
+
+      for (const segment of missing) {
+        diagnostics.push(
+          createDiagnostic(Diagnostics.unknownScopeSegment, file.path, segment, segment, scopePath.join(".")),
+        )
+      }
+    }
+  }
+
+  private diagnoseStyleStatePath(
+    typing: StateTyping,
+    file: IAnalyzerFile,
+    statePath: string,
+    diagnostics: IDiagnostic[],
+  ): void {
+    const unknown = typing.findUnknownState(file.name, statePath)
+
+    if (unknown === "state") {
+      diagnostics.push(createDiagnostic(Diagnostics.unknownStateBinding, file.path, statePath, statePath, file.name))
+    } else if (unknown) {
+      diagnostics.push(createDiagnostic(Diagnostics.unknownControl, file.path, statePath, statePath, unknown.control))
+    }
+  }
+
+  // A pulse lasts as long as the animations and transitions it starts, so one
+  // whose rules start neither - and whose style declares no transition in any
+  // of its files - would show for a single frame.
+  private diagnoseStyleQualifiers(
+    file: IAnalyzerFile,
+    style: IStyleFacts,
+    qualifiers: ReadonlyMap<string, IQualifierDefinition>,
+    isTransitioned: boolean,
+    typing: StateTyping,
+    diagnostics: IDiagnostic[],
+  ): void {
+    const used = new Map<string, { usage: IQualifierUsage; qualifier: IQualifierDefinition; animates: boolean }>()
+
+    for (const { usages, animates } of style.keys) {
+      for (const usage of usages) {
+        const qualifier = qualifiers.get(usage.name)
+        const segment = stringifyQualifierUsage(usage)
+        const known = used.get(segment)
+
+        if (known) {
+          known.animates ||= animates
+        } else if (qualifier) {
+          used.set(segment, { usage, qualifier, animates })
+        }
+      }
+    }
+
+    for (const { usage, qualifier, animates } of used.values()) {
+      this.diagnoseQualifierTexts(usage, qualifier, file, typing, diagnostics)
+
+      if (qualifier.pulse && !animates && !isTransitioned) {
+        diagnostics.push(
+          createDiagnostic(
+            Diagnostics.pulseWithoutAnimation,
+            file.path,
+            Object.values(usage.args)[0] ?? formatHxQualifier(usage.name),
+            formatQualifierUsage(usage),
+          ),
+        )
+      }
+    }
+  }
+
+  private diagnoseQualifierTexts(
+    usage: IQualifierUsage,
+    qualifier: IQualifierDefinition,
+    file: IAnalyzerFile,
+    typing: StateTyping,
+    diagnostics: IDiagnostic[],
+  ): void {
+    for (const arg of qualifier.args) {
+      const text = usage.args[arg.name]
+
+      if (text === undefined) {
+        continue
+      }
+
+      if (arg.role === "eventPath" && !EVENT_PATH.test(text)) {
+        diagnostics.push(createDiagnostic(Diagnostics.invalidHandledEvent, file.path, text, text))
+      } else if ((arg.role === "statePath" || arg.role === "stateTarget") && !PROPERTY_PATH.test(text)) {
+        diagnostics.push(
+          createDiagnostic(
+            Diagnostics.invalidPropertyPath,
+            file.path,
+            text,
+            text,
+            `'${formatHxQualifier(usage.name)}'`,
+          ),
+        )
+      } else if (arg.role === "statePath") {
+        this.diagnoseStyleStatePath(typing, file, text, diagnostics)
+      }
+    }
+  }
+
+  // A dictionary's values reference other entries, and read the state of the
+  // templates reading them through their parameters: a parameter none of those
+  // templates has is reported, a control on its way first.
+  private diagnoseDictionaries(index: IIndex, typing: StateTyping, diagnostics: IDiagnostic[]): void {
     for (const state of this.files.values()) {
       const facts = state.facts
 
@@ -977,541 +1405,183 @@ export class Analyzer {
         continue
       }
 
-      for (const ref of facts.styleBindings?.theme ?? []) {
-        if (!index.themeTokens.has(ref)) {
-          diagnostics.push(createDiagnostic(Diagnostics.unknownThemeToken, state.file.path, `{$${ref}}`, `{$${ref}}`))
-        }
-      }
-    }
-
-    diagnoseThemes(index.themes, diagnostics)
-  }
-
-  private diagnoseStyleScopes(index: IIndex, diagnostics: IDiagnostic[]): void {
-    for (const state of this.files.values()) {
-      const facts = state.facts
-
-      if (!facts || facts.compileError || !facts.scopePaths) {
-        continue
+      for (const reference of facts.dictionaryReferences ?? []) {
+        this.diagnoseReferences(
+          { type: "dictionary", value: reference },
+          undefined,
+          undefined,
+          state.file.path,
+          index,
+          diagnostics,
+        )
       }
 
-      const controls = index.controlNames.get(state.file.name)
+      for (const [key, parameters] of facts.dictionaryParameters ?? []) {
+        const entry = `${state.file.name}${ENTRY_SEPARATOR}${key}`
+        const readers = [...(index.referrers.get(entry) ?? [])].sort()
 
-      if (!controls) {
-        continue
-      }
+        for (const parameter of readers.length > 0 ? parameters : []) {
+          const unknown = readers.map((reader) => typing.findUnknownState(reader, parameter))
 
-      for (const path of facts.scopePaths) {
-        for (const segment of path) {
-          if (
-            segment !== ROOT_TAG &&
-            !controls.has(segment) &&
-            !index.components.has(segment) &&
-            !BUILTIN_TAGS.has(segment)
-          ) {
-            diagnostics.push(
-              createDiagnostic(Diagnostics.unknownScopeSegment, state.file.path, segment, segment, path.join(".")),
-            )
+          if (!unknown.every((found) => found !== undefined)) {
+            continue
           }
-        }
-      }
-    }
-  }
 
-  private diagnoseStyleState(index: IIndex, boundAtUsage: Map<string, Set<string>>, diagnostics: IDiagnostic[]): void {
-    const definitions = new Map<string, IComponentDefinition>()
+          const control = unknown.find((found) => found !== "state")
 
-    for (const state of this.files.values()) {
-      if (state.facts?.definition && !state.facts.compileError) {
-        definitions.set(state.file.name, state.facts.definition)
-      }
-    }
-
-    for (const state of this.files.values()) {
-      const facts = state.facts
-
-      if (!facts || facts.compileError || !facts.styleBindings) {
-        continue
-      }
-
-      const definition = definitions.get(state.file.name)
-
-      if (!definition) {
-        continue
-      }
-
-      const { pool, inferable } = buildComponentPool(definition, index, boundAtUsage)
-
-      if (!inferable) {
-        continue
-      }
-
-      for (const path of facts.styleBindings.state) {
-        if (!pool.has(extractRootSegment(path))) {
           diagnostics.push(
-            createDiagnostic(Diagnostics.unknownStateBinding, state.file.path, path, path, state.file.name),
+            control
+              ? createDiagnostic(Diagnostics.unknownControl, state.file.path, parameter, parameter, control.control)
+              : createDiagnostic(
+                  Diagnostics.unknownDictionaryParameter,
+                  state.file.path,
+                  parameter,
+                  parameter,
+                  entry,
+                  readers.join(", "),
+                ),
           )
         }
       }
     }
   }
 
-  private diagnoseStyleReferences(index: IIndex, diagnostics: IDiagnostic[]): void {
-    for (const state of this.files.values()) {
-      const bindings = state.facts?.styleBindings
+  private findTextLocation(node: object): INodeLocation | undefined {
+    const usage = TextProperties.findUsage(node)
 
-      if (!bindings || state.facts?.compileError) {
-        continue
-      }
+    return usage && this.locations.get(usage)
+  }
 
-      for (const value of bindings.dictionary) {
-        this.diagnoseBinding({ type: "dictionary", value }, state.file.path, index, diagnostics)
-      }
+  // A finding placed where its node is written: its subject within the part
+  // named, or the part itself when the subject is not written there as such.
+  private locate(diagnostic: IDiagnostic, node: object | undefined, part: LocationPart): IDiagnostic {
+    const location = node ? (this.locations.get(node) ?? this.findTextLocation(node)) : undefined
+    const span = (part === "name" ? undefined : location?.[part]) ?? location?.name
 
-      for (const value of bindings.config) {
-        this.diagnoseBinding({ type: "config", value }, state.file.path, index, diagnostics)
-      }
+    if (!span) {
+      return diagnostic
     }
+
+    const source = this.files.get(diagnostic.file)?.file.source ?? ""
+    const subject = diagnostic.subject
+    const at = subject ? source.slice(span.start, span.end).indexOf(subject) : -1
+
+    return at >= 0
+      ? { ...diagnostic, start: span.start + at, end: span.start + at + subject!.length }
+      : { ...diagnostic, start: span.start, end: span.end }
+  }
+
+  // A header's type text is written as is in its frontmatter: a finding about it
+  // is placed at its subject there.
+  private locateInHeader(diagnostic: IDiagnostic, text: string): IDiagnostic {
+    const source = this.files.get(diagnostic.file)?.file.source ?? ""
+    const headerAt = source.indexOf(text)
+    const subject = diagnostic.subject ?? text
+    const at = headerAt < 0 ? -1 : source.slice(headerAt, headerAt + text.length).indexOf(subject)
+
+    return at < 0 ? diagnostic : { ...diagnostic, start: headerAt + at, end: headerAt + at + subject.length }
   }
 }
 
-// Each theme is checked against its own base chain under every dimension its
-// files name, since a dimension may change a token or the base itself: where a
-// theme applies, its aliases must resolve without cycles, and its base must
-// exist without leading back to it.
-function diagnoseThemes(themes: ReadonlyMap<string, IThemeLayers>, diagnostics: IDiagnostic[]): void {
-  const reported = new Set<string>()
-
-  const report = (found: IDiagnostic): void => {
-    const key = `${found.code} ${found.file} ${found.subject ?? ""}`
-
-    if (!reported.has(key)) {
-      reported.add(key)
-      diagnostics.push(found)
-    }
-  }
-
-  for (const [name, layers] of themes) {
-    diagnoseDuplicateThemeFiles(name, layers.workspace, report)
-
-    const own = new Set(layers.workspace.map((file) => file.path))
-
-    if (own.size === 0) {
-      continue
-    }
-
-    for (const dimension of themeDimensions(layers)) {
-      const tokens = resolveThemeChain(name, dimension, themes, [], report)
-      const aliasGraph = new Map<string, string[]>()
-
-      for (const [tokenPath, token] of tokens) {
-        const refs = collectThemeRefs(token.value)
-
-        aliasGraph.set(
-          tokenPath,
-          refs.filter((ref) => tokens.has(ref)),
-        )
-
-        if (!own.has(token.file)) {
-          continue
-        }
-
-        for (const ref of refs) {
-          if (!tokens.has(ref)) {
-            report(createDiagnostic(Diagnostics.unknownThemeToken, token.file!, `{$${ref}}`, `{$${ref}}`))
-          }
-        }
-      }
-
-      for (const tokenPath of findAliasCycles(aliasGraph)) {
-        const file = tokens.get(tokenPath)?.file
-
-        if (own.has(file)) {
-          report(createDiagnostic(Diagnostics.themeAliasCycle, file!, tokenPath, tokenPath))
-        }
-      }
-    }
+function createContract(): IMetaComponent {
+  return {
+    members: new Map(),
+    events: new Map(),
+    declares: false,
+    open: false,
+    handler: false,
+    statement: false,
   }
 }
 
-// The tokens of a theme laid over its whole base chain under one dimension,
-// each with the file it comes from.
-function resolveThemeChain(
-  name: string,
-  dimension: IDimension,
-  themes: ReadonlyMap<string, IThemeLayers>,
-  chain: readonly string[],
-  report: (found: IDiagnostic) => void,
-): Map<string, IThemeToken> {
-  const tokens = new Map<string, IThemeToken>()
-  const layers = themes.get(name)
+function getContract(index: IIndex, name: string): IComponentContract {
+  let contract = index.contracts.get(name)
 
-  if (!layers) {
-    return tokens
+  if (!contract) {
+    contract = createContract()
+    index.contracts.set(name, contract)
   }
 
-  const files = applyingThemeFiles(layers, dimension)
-  const based = files.findLast((file) => file.base !== undefined)
-  const base = based?.base
-
-  if (based && base !== undefined) {
-    if (base === name || chain.includes(base)) {
-      if (based.path) {
-        report(
-          createDiagnostic(Diagnostics.themeBaseCycle, based.path, base, base, [...chain, name, base].join(" -> ")),
-        )
-      }
-    } else if (!themes.has(base)) {
-      if (based.path) {
-        report(createDiagnostic(Diagnostics.unknownThemeBase, based.path, base, base, name))
-      }
-    } else {
-      for (const [tokenPath, token] of resolveThemeChain(base, dimension, themes, [...chain, name], report)) {
-        tokens.set(tokenPath, token)
-      }
-    }
-  }
-
-  for (const file of files) {
-    for (const [tokenPath, value] of Object.entries(file.tokens)) {
-      tokens.set(tokenPath, { value, file: file.path })
-    }
-  }
-
-  return tokens
+  return contract
 }
 
-// The files of a theme that apply under a dimension, in the order the runtime
-// loader merges them: dependencies below the workspace, each by specificity,
-// with an overriding file starting the theme over.
-function applyingThemeFiles(layers: IThemeLayers, dimension: IDimension): IThemeFile[] {
-  let files: IThemeFile[] = []
-
-  for (const layer of [layers.dependencies, layers.workspace]) {
-    const matching = layer
-      .filter((file) => Object.keys(file.dimension).every((key) => file.dimension[key] === dimension[key]))
-      .sort((left, right) => Object.keys(left.dimension).length - Object.keys(right.dimension).length)
-
-    for (const file of matching) {
-      if (file.usage === "override") {
-        files = []
-      }
-
-      files.push(file)
-    }
-  }
-
-  return files
-}
-
-// The no-dimension case and every dimension a theme's files name.
-function themeDimensions(layers: IThemeLayers): IDimension[] {
-  const dimensions = new Map<string, IDimension>([["", {}]])
-
-  for (const file of [...layers.dependencies, ...layers.workspace]) {
-    dimensions.set(dimensionKey(file.dimension), file.dimension)
-  }
-
-  return [...dimensions.values()]
-}
-
-function diagnoseDuplicateThemeFiles(
-  name: string,
-  files: readonly IThemeFile[],
-  report: (found: IDiagnostic) => void,
-): void {
-  const byDimension = new Map<string, IThemeFile[]>()
-
-  for (const file of files) {
-    const key = dimensionKey(file.dimension)
-
-    byDimension.set(key, [...(byDimension.get(key) ?? []), file])
-  }
-
-  for (const [key, same] of byDimension) {
-    if (same.length < 2) {
-      continue
-    }
-
-    for (const file of same) {
-      report(createDiagnostic(Diagnostics.duplicateThemeFile, file.path!, undefined, name, key || "no dimension"))
-    }
-  }
-}
-
-function dimensionKey(dimension: IDimension): string {
-  return Object.keys(dimension)
-    .sort()
-    .map((name) => `${name}=${dimension[name]}`)
-    .join(", ")
-}
-
-function collectThemeRefs(value: string): string[] {
-  const refs: string[] = []
-
-  for (const inner of extractParameters(value)) {
-    const binding = parseBindingExpression(inner)
-
-    if (binding.type === "theme") {
-      refs.push(binding.value)
-    }
-  }
-
-  return refs
-}
-
-function findAliasCycles(graph: Map<string, string[]>): Set<string> {
-  const onCycle = new Set<string>()
-  const state = new Map<string, "visiting" | "done">()
-  const stack: string[] = []
-
-  const visit = (node: string): void => {
-    state.set(node, "visiting")
-    stack.push(node)
-
-    for (const next of graph.get(node) ?? []) {
-      const seen = state.get(next)
-
-      if (seen === undefined) {
-        visit(next)
-      } else if (seen === "visiting") {
-        for (let i = stack.lastIndexOf(next); i >= 0 && i < stack.length; i++) {
-          onCycle.add(stack[i])
-        }
-      }
-    }
-
-    stack.pop()
-    state.set(node, "done")
-  }
-
-  for (const node of graph.keys()) {
-    if (!state.has(node)) {
-      visit(node)
-    }
-  }
-
-  return onCycle
-}
-
-function diagnoseStateInference(
-  definition: IComponentDefinition,
-  index: IIndex,
-  boundAtUsage: Map<string, Set<string>>,
-  file: string,
-  diagnostics: IDiagnostic[],
-): void {
-  const { pool, inferable, reads } = buildComponentPool(definition, index, boundAtUsage)
-
-  if (!inferable) {
-    return
-  }
-
-  for (const path of reads) {
-    if (!pool.has(extractRootSegment(path))) {
-      diagnostics.push(createDiagnostic(Diagnostics.unknownStateBinding, file, path, path, definition.tag))
-    }
-  }
-}
-
-function buildComponentPool(
-  definition: IComponentDefinition,
-  index: IIndex,
-  boundAtUsage: Map<string, Set<string>>,
-): { pool: Set<string>; inferable: boolean; reads: string[] } {
-  const declared = index.declared.get(definition.tag)?.members
-  const pool = new Set<string>()
-  const writes = new Set<string>()
-  const reads: string[] = []
-
-  collectState(definition.children ?? [], pool, writes, reads)
-
-  const inferable = (declared?.size ?? 0) > 0 || writes.size > 0
-
-  for (const name of declared?.keys() ?? []) {
-    pool.add(name)
-  }
-
-  for (const slot of boundAtUsage.get(definition.tag) ?? []) {
-    pool.add(slot)
-  }
-
-  for (const slot of writes) {
-    pool.add(slot)
-  }
-
-  return { pool, inferable, reads }
-}
-
-function collectState(
+// A nested handler runs on its own, so its statements are its own.
+function collectWrittenPaths(
   usages: readonly IComponentUsage[],
-  pool: Set<string>,
-  writes: Set<string>,
-  reads: string[],
-): void {
+  index: IIndex,
+  classifier: UsageClassifier,
+  paths: { path: string; node: object }[] = [],
+): { path: string; node: object }[] {
   for (const usage of usages) {
-    if (usage.name) {
-      pool.add(usage.name)
-    }
+    const facts = classifier.classify(usage)
 
-    for (const property of usage.properties ?? []) {
-      const binding = property.binding
-
-      if (binding.type !== "state" || !binding.value) {
-        continue
-      }
-
-      if (property.name.includes(".") || property.name.includes(":")) {
-        // Dotted/control-addressed names (event captures, remote captures) are
-        // not data reads: their value is a state slot the component writes.
-        writes.add(extractRootSegment(binding.value))
-      } else if (property.name !== NAME_ATTRIBUTE) {
-        reads.push(binding.value)
+    for (const text of facts.roleTexts) {
+      if (text.role === "stateTarget" && typeof text.value === "string" && PROPERTY_PATH.test(text.value)) {
+        paths.push({ path: text.value, node: text.property })
       }
     }
 
-    if (usage.children) {
-      collectState(usage.children, pool, writes, reads)
-    }
+    const params = facts.call?.action === undefined ? undefined : index.actions.get(facts.call.action)
 
-    for (const override of usage.overrides ?? []) {
-      if (override.children) {
-        collectState(override.children, pool, writes, reads)
+    for (const argument of facts.call?.args ?? []) {
+      const written = params?.some((param) => param.name === argument.name && !param.readonly)
+
+      if (written && argument.type === "state" && argument.value) {
+        paths.push({ path: argument.value, node: argument })
       }
     }
-  }
-}
 
-function extractRootSegment(path: string): string {
-  const match = /^[^.:]+/.exec(path)
-
-  return match ? match[0] : path
-}
-
-function diagnoseProp(
-  property: IComponentProperty,
-  declared: IDeclared,
-  tag: string,
-  file: string,
-  index: IIndex,
-  diagnostics: IDiagnostic[],
-): void {
-  const name = property.name
-
-  // Control-addressed (`ctrl:prop`), dotted event captures (`click.type`) and
-  // the framework `name` attribute are not component props.
-  if (name === NAME_ATTRIBUTE || name.includes(":") || name.includes(".")) {
-    return
-  }
-
-  const member = declared.members.get(name)
-
-  if (!member) {
-    // Open components (native elements) allow attributes beyond their
-    // enumerated contract (`class`, `data-*`, `aria-*`, ...).
-    if (!declared.open) {
-      diagnostics.push(createDiagnostic(Diagnostics.unknownProp, file, name, name, tag))
-    }
-
-    return
-  }
-
-  diagnoseMemberValue(property.binding, member, name, `<${tag}>`, file, index, diagnostics)
-}
-
-function diagnoseMemberValue(
-  binding: IBindingExpression,
-  member: IMemberType,
-  memberName: string,
-  ownerDesc: string,
-  file: string,
-  index: IIndex,
-  diagnostics: IDiagnostic[],
-): void {
-  if (binding.converters?.length) {
-    return
-  }
-
-  const expected = member.kind === "enum" ? "string" : member.kind
-
-  if (expected === "string" || expected === "number" || expected === "boolean") {
-    const source = inferSourceScalarKind(binding, index)
-
-    if (source !== undefined && source !== expected) {
-      diagnostics.push(
-        createDiagnostic(
-          Diagnostics.valueKindMismatch,
-          file,
-          extractSourceSubject(binding),
-          formatSource(binding),
-          memberName,
-          ownerDesc,
-          expected,
-          source,
-        ),
-      )
-
-      return
+    if (usage.children && !index.contracts.get(usage.tag)?.handler) {
+      collectWrittenPaths(usage.children, index, classifier, paths)
     }
   }
 
-  const bad = findOutOfEnumValue(binding, member)
+  return paths
+}
 
-  if (bad !== undefined) {
-    diagnostics.push(
-      createDiagnostic(
-        Diagnostics.propTypeMismatch,
-        file,
-        bad,
-        bad,
-        memberName,
-        ownerDesc,
-        member.enumValues!.join(" | "),
-      ),
+function readHandledPaths(facts: IUsageFacts): string[] {
+  return facts.roleTexts
+    .filter(
+      (text) =>
+        typeof text.value === "string" &&
+        ((text.role === "statePath" && PROPERTY_PATH.test(text.value)) ||
+          (text.role === "statePattern" && HANDLED_PROPERTY.test(text.value))),
     )
-  }
+    .map((text) => text.value as string)
 }
 
-function extractStaticName(binding: IBindingExpression): string | undefined {
-  if (binding.type !== "literal") {
-    return undefined
-  }
+// A written path names its controls by name alone, so a tag of the handled
+// path reaches it only where the tag is the name too.
+function isWrittenInto(written: string, handled: string): boolean {
+  const writes = splitHandledPath(written)
+  const watches = splitHandledPath(handled)
 
-  const value: unknown = tryParseJson(binding.value)
-
-  return typeof value === "string" ? value.trim() : undefined
+  return (
+    matchHandledControls(
+      watches.controls,
+      writes.controls.map((name) => ({ name })),
+    ) &&
+    (writes.member === watches.member ||
+      writes.member.startsWith(`${watches.member}${PROPERTY_NAME_SEGMENT_SEPARATOR}`) ||
+      watches.member.startsWith(`${writes.member}${PROPERTY_NAME_SEGMENT_SEPARATOR}`))
+  )
 }
 
-function findOutOfEnumValue(binding: IBindingExpression, member: IMemberType): string | undefined {
-  if (member.kind !== "enum" || !member.enumValues || binding.type !== "literal") {
-    return undefined
-  }
-
-  const value: unknown = tryParseJson(binding.value)
-
-  return typeof value === "string" && !member.enumValues.includes(value) ? value : undefined
+function addParts(index: IIndex, name: string, parts: readonly IComponentPartMetaEntry[]): void {
+  index.parts.set(name, mergeParts(index.parts.get(name), parts))
 }
 
-function inferSourceScalarKind(
-  binding: IBindingExpression,
-  index: IIndex,
-): "string" | "number" | "boolean" | undefined {
-  switch (binding.type) {
-    case "literal":
-      return inferScalarKind(tryParseJson(binding.value))
-    case "dictionary":
-      return "string"
-    case "config":
-      return inferScalarKind(resolveConfigValue(binding.value, index.configs))
-    default:
-      return undefined
+function mergeParts(
+  existing: readonly IComponentPartMetaEntry[] | undefined,
+  added: readonly IComponentPartMetaEntry[],
+): IComponentPartMetaEntry[] {
+  const merged = new Map((existing ?? []).map((part) => [JSON.stringify(part), part]))
+
+  for (const part of added) {
+    merged.set(JSON.stringify(part), part)
   }
-}
 
-function inferScalarKind(value: unknown): "string" | "number" | "boolean" | undefined {
-  const type = typeof value
-
-  return type === "string" || type === "number" || type === "boolean" ? type : undefined
+  return [...merged.values()]
 }
 
 function resolveConfigValue(ref: string, index: Map<string, IConfigEntryDefinition[]>): unknown {
@@ -1530,188 +1600,6 @@ function resolveConfigValue(ref: string, index: Map<string, IConfigEntryDefiniti
   }
 
   return undefined
-}
-
-function extractSourceSubject(binding: IBindingExpression): string {
-  if (binding.type === "literal") {
-    const value: unknown = tryParseJson(binding.value)
-
-    return typeof value === "string" ? value : binding.value
-  }
-
-  return formatSource(binding)
-}
-
-function formatSource(binding: IBindingExpression): string {
-  switch (binding.type) {
-    case "literal": {
-      const value: unknown = tryParseJson(binding.value)
-
-      return typeof value === "string" ? `'${value}'` : binding.value
-    }
-    case "dictionary":
-      return `@${binding.value}`
-    case "config":
-      return `#${binding.value}`
-    default:
-      return binding.value
-  }
-}
-
-function parseNamedArgs(input: string): { name: string; value: string }[] {
-  const result: { name: string; value: string }[] = []
-
-  for (const argument of splitArguments(input)) {
-    const colon = argument.indexOf(":")
-
-    if (colon > 0) {
-      result.push({ name: argument.slice(0, colon).trim(), value: argument.slice(colon + 1).trim() })
-    }
-  }
-
-  return result
-}
-
-async function compileFacts(file: IAnalyzerFile): Promise<IFileFacts> {
-  try {
-    switch (file.ext) {
-      case EXT_TEMPLATE: {
-        const compiler = new ComponentCompiler()
-        const definition = await compiler.compile(file.source, file.dimension, { name: file.name })
-
-        const facts: IFileFacts = { definition }
-        const header = compiler.compileHeader(file.source)
-
-        if (header) {
-          facts.header = header
-        }
-
-        return facts
-      }
-      case EXT_DICTIONARY: {
-        const definition = await new DictionaryCompiler().compile(file.source, file.dimension, { name: file.name })
-
-        return { dictionaryEntries: definition.entries }
-      }
-      case EXT_CONFIG: {
-        const definition = await new ConfigCompiler().compile(file.source, file.dimension, { name: file.name })
-
-        return { configEntries: definition.entries }
-      }
-      case EXT_THEME: {
-        const definition = await new ThemeCompiler().compile(file.source, file.dimension, { name: file.name })
-        const theme: IThemeFacts = { tokens: flattenThemeTokens(definition.tokens) }
-
-        if (definition.usage) {
-          theme.usage = definition.usage
-        }
-
-        if (definition.base) {
-          theme.base = definition.base
-        }
-
-        return { theme }
-      }
-      case EXT_STYLE: {
-        const definition = await new StyleCompiler().compile(file.source, file.dimension, { name: file.name })
-
-        return { styleBindings: collectStyleBindings(definition), scopePaths: collectScopePaths(definition) }
-      }
-      default:
-        return {}
-    }
-  } catch (error) {
-    const code = (error as { code?: string }).code ?? "HX_ANALYZER_0000"
-
-    return {
-      compileError: {
-        code,
-        severity: "error",
-        message: (error as Error).message || code,
-        file: file.path,
-      },
-    }
-  }
-}
-
-function collectScopePaths(definition: IStyleDefinition): string[][] {
-  const seen = new Set<string>()
-  const paths: string[][] = []
-
-  for (const key of Object.keys(definition.rules)) {
-    for (const usage of parseRuleKey(key)) {
-      const forPath = usage.name === "Style" ? usage.args["for"] : undefined
-
-      if (forPath && !seen.has(forPath)) {
-        seen.add(forPath)
-        paths.push(forPath.split("."))
-      }
-    }
-  }
-
-  return paths
-}
-
-function collectStyleBindings(definition: IStyleDefinition): IStyleBindings {
-  const buckets: Record<IBindingExpression["type"], Set<string>> = {
-    theme: new Set(),
-    state: new Set(),
-    dictionary: new Set(),
-    config: new Set(),
-    literal: new Set(),
-  }
-
-  const addFrom = (value: string): void => {
-    for (const inner of extractParameters(value)) {
-      const binding = parseBindingExpression(inner)
-
-      if (binding.value) {
-        buckets[binding.type].add(binding.value)
-      }
-    }
-  }
-
-  for (const [key, declarations] of Object.entries(definition.rules)) {
-    for (const usage of parseRuleKey(key)) {
-      for (const argValue of Object.values(usage.args)) {
-        addFrom(argValue)
-      }
-
-      if (usage.positional) {
-        addFrom(usage.positional)
-      }
-    }
-
-    for (const value of Object.values(declarations)) {
-      addFrom(value)
-    }
-  }
-
-  for (const frames of Object.values(definition.keyframes ?? {})) {
-    for (const declarations of Object.values(frames)) {
-      for (const value of Object.values(declarations)) {
-        addFrom(value)
-      }
-    }
-  }
-
-  return {
-    theme: [...buckets.theme],
-    state: [...buckets.state],
-    dictionary: [...buckets.dictionary],
-    config: [...buckets.config],
-  }
-}
-
-function getDeclared(index: IIndex, name: string): IDeclared {
-  let declared = index.declared.get(name)
-
-  if (!declared) {
-    declared = { members: new Map(), present: false, resolvable: true, open: false }
-    index.declared.set(name, declared)
-  }
-
-  return declared
 }
 
 function resolveEntryRef(ref: string, index: Map<string, Set<string>>): boolean {
@@ -1737,7 +1625,7 @@ function resolveConfigRef(ref: string, index: Map<string, IConfigEntryDefinition
   return entries?.some((object) => key in object) ?? false
 }
 
-function tryParseJson(raw: string): unknown {
+function parseJson(raw: string): unknown {
   try {
     return JSON.parse(raw)
   } catch {
@@ -1745,51 +1633,236 @@ function tryParseJson(raw: string): unknown {
   }
 }
 
-function createDiagnostic(
-  template: { code: string; severity: IDiagnostic["severity"]; message: string },
-  file: string,
-  subject: string | undefined,
-  ...args: string[]
-): IDiagnostic {
-  let message = template.message
+async function compileFacts(file: IAnalyzerFile, locations: WeakMap<object, INodeLocation>): Promise<IFileFacts> {
+  try {
+    switch (file.ext) {
+      case EXT_TEMPLATE: {
+        const compiler = new ComponentCompiler()
+        const definition = await compiler.compile(file.source, file.dimension, { name: file.name, locations })
+        const facts: IFileFacts = { definition, ...readDocs(compiler, file) }
+        const header = compiler.compileHeader(file.source)
 
-  args.forEach((arg, index) => {
-    message = message.replaceAll(`{${index}}`, arg)
-  })
+        if (header) {
+          facts.header = header
+        }
 
-  const result: IDiagnostic = { code: template.code, severity: template.severity, message, file }
+        return facts
+      }
+      case EXT_DICTIONARY: {
+        const compiler = new DictionaryCompiler()
+        const definition = await compiler.compile(file.source, file.dimension, { name: file.name })
 
-  if (subject) {
-    result.subject = subject
+        return {
+          dictionaryEntries: definition.entries,
+          ...collectDictionaryBindings(definition.entries),
+          ...readDocs(compiler, file),
+        }
+      }
+      case EXT_CONFIG: {
+        const compiler = new ConfigCompiler()
+        const definition = await compiler.compile(file.source, file.dimension, { name: file.name })
+
+        return { configEntries: definition.entries, ...readDocs(compiler, file) }
+      }
+      case EXT_THEME: {
+        const compiler = new ThemeCompiler()
+        const definition = await compiler.compile(file.source, file.dimension, { name: file.name })
+        const theme: NonNullable<IFileFacts["theme"]> = { tokens: flattenThemeTokens(definition.tokens) }
+
+        if (definition.usage) {
+          theme.usage = definition.usage
+        }
+
+        if (definition.base) {
+          theme.base = definition.base
+        }
+
+        return { theme, ...readDocs(compiler, file) }
+      }
+      case EXT_STYLE: {
+        const compiler = new StyleCompiler()
+        const definition = await compiler.compile(file.source, file.dimension, { name: file.name })
+
+        return {
+          style: collectStyleFacts(definition),
+          ...readDocs(compiler, file),
+        }
+      }
+      default:
+        return {}
+    }
+  } catch (error) {
+    const code = (error as { code?: string }).code ?? "HX_ANALYZER_0000"
+
+    return {
+      compileError: {
+        code,
+        severity: "error",
+        message: (error as Error).message || code,
+        file: file.path,
+      },
+    }
   }
-
-  return result
 }
 
-function splitArguments(input: string): string[] {
-  const result: string[] = []
-  let depth = 0
-  let quoted = false
-  let start = 0
+function readDocs(
+  compiler: {
+    compileDocs(
+      source: string,
+      dimension: IAnalyzerFile["dimension"],
+      options: { name: string },
+    ): IDocsEntry | undefined
+  },
+  file: IAnalyzerFile,
+): Pick<IFileFacts, "docs"> {
+  const docs = compiler.compileDocs(file.source, file.dimension, { name: file.name })
 
-  for (let i = 0; i < input.length; i++) {
-    const ch = input.charAt(i)
+  return docs ? { docs } : {}
+}
 
-    if (ch === "'") {
-      quoted = !quoted
-    } else if (!quoted && ch === "(") {
-      depth++
-    } else if (!quoted && ch === ")") {
-      if (depth > 0) {
-        depth--
+function isAnimating(property: string): boolean {
+  return TIMELINE_PROPERTIES.has(property) || isTransitionProperty(property)
+}
+
+function isTransitionProperty(property: string): boolean {
+  return property === "transition" || property.startsWith("transition-")
+}
+
+function formatHxQualifier(name: string): string {
+  return `@hx-${formatQualifierName(name)}`
+}
+
+function formatQualifierUsage(usage: IQualifierUsage): string {
+  const args = Object.entries(usage.args).map(([name, value]) => `${name}: ${value}`)
+
+  return `${formatHxQualifier(usage.name)}(${args.join(", ")})`
+}
+
+function formatQualifierEntry(found: IDiscoveredQualifier): IQualifierDefinition {
+  return found.pulse ? { name: found.name, args: found.args, pulse: true } : { name: found.name, args: found.args }
+}
+
+// A programmatic component's contract, as a manifest ships it so consuming packages check it too.
+function formatComponentEntry(found: IDiscoveredComponent): IComponentMetaEntry {
+  const entry: IComponentMetaEntry = { name: found.name, dimension: {} }
+
+  if (found.docs) {
+    entry.docs = found.docs
+  }
+
+  if (found.props.length > 0) {
+    entry.props = found.props
+  }
+
+  if (found.events.length > 0) {
+    entry.events = found.events
+  }
+
+  if (found.open) {
+    entry.open = true
+  }
+
+  if (found.handler) {
+    entry.handler = true
+  }
+
+  if (found.statement) {
+    entry.statement = true
+  }
+
+  if (found.typeParameters) {
+    entry.typeParameters = found.typeParameters
+  }
+
+  if (found.parts) {
+    entry.parts = found.parts
+  }
+
+  return entry
+}
+
+function collectDictionaryBindings(
+  entries: IDictionaryEntryDefinition,
+): Pick<IFileFacts, "dictionaryReferences" | "dictionaryParameters"> {
+  const references = new Set<string>()
+  const parameters = new Map<string, string[]>()
+
+  for (const [key, value] of Object.entries(entries)) {
+    for (const inner of typeof value === "string" ? extractParameters(value) : []) {
+      const binding = parseBindingExpression(inner.trim())
+
+      if (binding.type === "dictionary" && binding.value) {
+        references.add(binding.value)
+      } else if (binding.type === "state" && binding.value) {
+        parameters.set(key, [...(parameters.get(key) ?? []), binding.value])
       }
-    } else if (!quoted && depth === 0 && ch === ",") {
-      result.push(input.slice(start, i))
-      start = i + 1
     }
   }
 
-  result.push(input.slice(start))
+  return { dictionaryReferences: [...references], dictionaryParameters: parameters }
+}
 
-  return result.map((part) => part.trim()).filter(Boolean)
+function collectStyleFacts(definition: IStyleDefinition): IStyleFacts {
+  const buckets: Record<IBindingExpression["type"], Set<string>> = {
+    theme: new Set(),
+    state: new Set(),
+    dictionary: new Set(),
+    config: new Set(),
+    literal: new Set(),
+  }
+  const scopePaths = new Map<string, string[]>()
+  const addFrom = (value: string): void => {
+    for (const binding of extractParameters(value).map(parseBindingExpression)) {
+      if (binding.value) {
+        buckets[binding.type].add(binding.value)
+      }
+    }
+  }
+
+  const rules = new Map<string, readonly string[]>()
+
+  for (let i = 0; i < definition.rules.length; i += 2) {
+    rules.set(definition.rules[i] as string, definition.rules[i + 1] as readonly string[])
+  }
+
+  const readProperties = (declarations: readonly string[]): string[] =>
+    declarations.filter((_, index) => index % 2 === 0)
+  const readValues = (declarations: readonly string[]): string[] => declarations.filter((_, index) => index % 2 === 1)
+
+  const keys = [...new Set([...rules.keys(), ...Object.keys(definition.applies ?? {})])].map((key) => {
+    const usages = parseRuleKey(key)
+    const declarations = rules.get(key) ?? []
+
+    for (const usage of usages) {
+      Object.values(usage.args).forEach(addFrom)
+      addFrom(usage.positional ?? "")
+
+      if (usage.name === SCOPE_QUALIFIER && usage.args["for"]) {
+        scopePaths.set(usage.args["for"], usage.args["for"].split("."))
+      }
+    }
+
+    readValues(declarations).forEach(addFrom)
+
+    return {
+      usages,
+      animates: (definition.applies?.[key]?.length ?? 0) > 0 || readProperties(declarations).some(isAnimating),
+    }
+  })
+
+  for (const frames of Object.values(definition.keyframes ?? {})) {
+    Object.values(frames).flatMap(readValues).forEach(addFrom)
+  }
+
+  return {
+    bindings: {
+      theme: [...buckets.theme],
+      state: [...buckets.state],
+      dictionary: [...buckets.dictionary],
+      config: [...buckets.config],
+    },
+    scopePaths: [...scopePaths.values()],
+    keys,
+    transitions: [...rules.values()].some((declarations) => readProperties(declarations).some(isTransitionProperty)),
+  }
 }

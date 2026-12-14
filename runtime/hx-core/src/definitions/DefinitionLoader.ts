@@ -14,6 +14,10 @@ export abstract class DefinitionLoader<
 
   private readonly names = new Set<string>()
 
+  // What each load resolved to, by dimension - `null` for nothing - so what was
+  // loaded once is at hand without waiting.
+  private readonly resolved = new Map<string, Map<string, TDefinition | null>>()
+
   protected abstract readonly defaultUsage: DimensionUsage
 
   public constructor(
@@ -27,6 +31,7 @@ export abstract class DefinitionLoader<
   public clear(): void {
     this.definitions.clear()
     this.names.clear()
+    this.resolved.clear()
   }
 
   // Loads, for the current dimension, every definition loaded so far, so a
@@ -42,6 +47,12 @@ export abstract class DefinitionLoader<
     return this.loadDefinitionAt(name, this.dimensions.current, this.dimensions.currentKey)
   }
 
+  // A definition loaded for the current dimension, `null` when there is none,
+  // or `undefined` while it is not loaded yet.
+  public findLoadedDefinition(name: string): TDefinition | null | undefined {
+    return this.resolved.get(this.dimensions.currentKey)?.get(name)
+  }
+
   protected loadDefinitionAt(
     name: string,
     dimension: IDimension,
@@ -49,7 +60,20 @@ export abstract class DefinitionLoader<
   ): Promise<TDefinition | undefined> {
     this.names.add(name)
 
-    return this.share(this.definitions, `${name}.${dimensionKey}`, () => this.resolveDefinition(name, dimension))
+    return this.share(this.definitions, `${name}.${dimensionKey}`, () =>
+      this.resolveDefinition(name, dimension).then((definition) => {
+        let byName = this.resolved.get(dimensionKey)
+
+        if (!byName) {
+          byName = new Map()
+          this.resolved.set(dimensionKey, byName)
+        }
+
+        byName.set(name, definition ?? null)
+
+        return definition
+      }),
+    )
   }
 
   // Concurrent callers share one load; a failed load is not cached, so a later

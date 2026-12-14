@@ -15,9 +15,10 @@ const components: IComponentInfo[] = [
   {
     name: "Card",
     open: false,
+    events: [],
     members: [
-      { name: "isSaving", optional: false, kind: "boolean", isFunction: false },
-      { name: "variant", optional: true, kind: "string", isFunction: false },
+      { name: "isSaving", optional: false, kind: "boolean" },
+      { name: "variant", optional: true, kind: "string" },
     ],
   },
 ]
@@ -70,7 +71,6 @@ describe("built-in qualifier contracts read from hx-core's TypeScript types", ()
       ...(await host.snapshot(stylePath)),
       components,
       index: new DefinitionIndex([]),
-      unknownReferenceSeverity: undefined,
       unusedEntrySeverity: undefined,
     }
   })
@@ -97,10 +97,10 @@ describe("built-in qualifier contracts read from hx-core's TypeScript types", ()
   it("then discovers `If` with its typed arguments", () => {
     const iff = context.qualifiers.find((qualifier) => qualifier.name === "If")
 
-    expect(iff?.args.map((arg) => `${arg.name}${arg.refKind ? `:${arg.refKind}` : ""}`)).toEqual([
-      "value:property",
-      "is",
-      "isNot",
+    expect(iff?.args.map((arg) => `${arg.name}: ${arg.role}`)).toEqual([
+      "value: bindingSource",
+      "is: bindingSource",
+      "isNot: bindingSource",
     ])
   })
 
@@ -108,7 +108,7 @@ describe("built-in qualifier contracts read from hx-core's TypeScript types", ()
     expect(context.qualifiers.map((qualifier) => qualifier.name)).toEqual(
       jasmine.arrayContaining(["If", "Media", "Pseudo"]),
     )
-    expect(collectLabels("@hx-|")).toEqual(["if"])
+    expect(collectLabels("@hx-|")).toEqual(["if", "on-raising", "on-updating"])
   })
 
   it("then completes the component's properties for `value: {`", () => {
@@ -124,7 +124,7 @@ describe("built-in qualifier contracts read from hx-core's TypeScript types", ()
     const hover = new StylingLanguageService("style", EXT_STYLE).hover(doc, doc.positionAt(offset), context)
     const value = (hover!.contents as MarkupContent).value
 
-    expect(value).toContain("@hx-if(value: PropertyRef, is?: unknown, isNot?: unknown)")
-    expect(value).toContain("The condition subject")
+    expect(value).toContain("@hx-if(value: BindingSource, is?: BindingSource, isNot?: BindingSource)")
+    expect(value).toContain("The condition subject: a binding source")
   })
 })

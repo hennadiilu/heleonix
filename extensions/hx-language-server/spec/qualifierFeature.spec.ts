@@ -3,22 +3,23 @@ import type { IComponentInfo } from "@heleonix/hx-analyzer"
 import type { IQualifierDefinition } from "@heleonix/hx-language"
 import { completeQualifier, hoverQualifier } from "../src/languages/styling/qualifierFeature"
 import type { MarkupContent } from "vscode-languageserver"
+import type { ILanguageContext } from "../src/languages/ILanguageContext"
 
 const qualifiers: IQualifierDefinition[] = [
   {
     name: "If",
     args: [
-      { name: "value", optional: false, kind: "boolean", isFunction: false, refKind: "property" },
-      { name: "is", optional: true, kind: "enum", isFunction: false, enumValues: ["primary", "danger"] },
+      { name: "value", optional: false, kind: "boolean" },
+      { name: "is", optional: true, kind: "enum", enumValues: ["primary", "danger"] },
     ],
   },
   {
     name: "Unless",
-    args: [{ name: "value", optional: false, kind: "boolean", isFunction: false, refKind: "property" }],
+    args: [{ name: "value", optional: false, kind: "string", role: "bindingSource" }],
   },
   {
     name: "OnRaising",
-    args: [{ name: "event", optional: false, kind: "string", isFunction: false, refKind: "event" }],
+    args: [{ name: "event", optional: false, kind: "string", role: "eventPath" }],
   },
 ]
 
@@ -26,14 +27,29 @@ const components: IComponentInfo[] = [
   {
     name: "Card",
     open: false,
+    events: [],
     members: [
-      { name: "isSaving", optional: false, kind: "boolean", isFunction: false },
-      { name: "variant", optional: true, kind: "enum", isFunction: false, enumValues: ["primary"] },
+      { name: "isSaving", optional: false, kind: "boolean" },
+      { name: "variant", optional: true, kind: "enum", enumValues: ["primary"] },
     ],
   },
 ]
 
-const controlNames = new Map<string, readonly string[]>([["Card", ["header", "menu", "item"]]])
+// Card builds the Header named header, and a span; Header builds the Menu named
+// menu; Menu builds the span named item.
+const controls = new Map<string, ReadonlyMap<string, readonly string[]>>([
+  ["Card", new Map([["header", ["Header"]]])],
+  ["Header", new Map([["menu", ["Menu"]]])],
+  ["Menu", new Map([["item", ["span"]]])],
+])
+
+const tags = new Map<string, readonly string[]>([
+  ["Card", ["Header", "span"]],
+  ["Header", ["Menu"]],
+  ["Menu", ["span"]],
+])
+
+const context = { qualifiers, components, controls, tags } as unknown as ILanguageContext
 
 function parseCursor(text: string): { doc: TextDocument; offset: number } {
   const offset = text.indexOf("|")
@@ -44,7 +60,7 @@ function parseCursor(text: string): { doc: TextDocument; offset: number } {
 function complete(text: string) {
   const { doc, offset } = parseCursor(text)
 
-  return completeQualifier(doc, offset, qualifiers, components, "Card", controlNames)
+  return completeQualifier(doc, offset, context, "Card")
 }
 
 describe("completeQualifier", () => {
@@ -68,30 +84,39 @@ describe("completeQualifier", () => {
     expect(complete("@hx-if(is: {|")!.map((i) => i.label)).toEqual(["'primary'", "'danger'"])
   })
 
-  it("then routes a PropertyRef argument to the styled component's state", () => {
-    expect(
-      complete("@hx-if(value: {|")!
-        .map((i) => i.label)
-        .sort(),
-    ).toEqual(["isSaving", "variant"])
+  it("then leaves a binding source in an argument's braces to the completion of every source", () => {
+    expect(complete("@hx-if(value: {|")).toBeUndefined()
+    expect(complete("@hx-unknown(value: {|")).toBeUndefined()
   })
 
-  it("then replaces the partial member name being typed", () => {
-    const { doc, offset } = parseCursor("@hx-if(value: {isS|")
-    const items = completeQualifier(doc, offset, qualifiers, components, "Card", controlNames)!
-    const saving = items.find((i) => i.label === "isSaving")!
-
-    expect(saving.textEdit).toEqual(
-      jasmine.objectContaining({ range: jasmine.objectContaining({ start: doc.positionAt(offset - 3) }) }),
-    )
+  it("then leaves a binding source argument to the completion of every source, bare or braced", () => {
+    expect(complete("@hx-unless(value: |")).toBeUndefined()
+    expect(complete("@hx-unless(value: {|")).toBeUndefined()
   })
 
-  it("then completes @hx-style(for:) scope segments from the component's control names", () => {
+  it("then completes @hx-style(for:) scope segments with what the component's template builds, by name and tag, and `*`", () => {
     expect(
       complete("@hx-style(for: |")!
         .map((i) => i.label)
         .sort(),
-    ).toEqual(["header", "item", "menu"])
+    ).toEqual(["*", "Header", "header", "span"])
+  })
+
+  it("then offers what the level a path reached builds, a template level a segment", () => {
+    expect(
+      complete("@hx-style(for: header.menu.|")!
+        .map((i) => i.label)
+        .sort(),
+    ).toEqual(["*", "item", "span"])
+    expect(
+      complete("@hx-style(for: Header.|")!
+        .map((i) => i.label)
+        .sort(),
+    ).toEqual(["*", "Menu", "menu"])
+  })
+
+  it("then offers `*` after a dot, for every control a level down", () => {
+    expect(complete("@hx-style(for: header.|")!.map((i) => i.label)).toContain("*")
   })
 
   it("then filters scope segments by the partial after the last dot", () => {
@@ -111,19 +136,20 @@ function getHoverValue(text: string, defs = qualifiers): string | null {
 }
 
 describe("hoverQualifier", () => {
-  it("then shows the qualifier signature with branded ref types and enum unions", () => {
-    expect(getHoverValue("@hx-i|f(value: {x})")).toContain("@hx-if(value: PropertyRef, is?: 'primary' | 'danger')")
+  it("then shows the qualifier signature with argument kinds and enum unions", () => {
+    expect(getHoverValue("@hx-i|f(value: {x})")).toContain("@hx-if(value: boolean, is?: 'primary' | 'danger')")
   })
 
-  it("then renders an EventRef argument type", () => {
-    expect(getHoverValue("@hx-on-|raising(event: {x})")).toContain("@hx-on-raising(event: EventRef)")
+  it("then renders a role argument by its marker type", () => {
+    expect(getHoverValue("@hx-on-|raising(event: x)")).toContain("@hx-on-raising(event: EventPath)")
+    expect(getHoverValue("@hx-unl|ess(value: {x})")).toContain("@hx-unless(value: BindingSource)")
   })
 
   it("then appends documentation for documented arguments", () => {
     const documented = [
       {
         name: "Style",
-        args: [{ name: "for", optional: false, kind: "string", isFunction: false, docs: "target path" }],
+        args: [{ name: "for", optional: false, kind: "string", docs: "target path" }],
       },
     ] as typeof qualifiers
 

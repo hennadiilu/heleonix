@@ -1,9 +1,12 @@
 import {
   XmlCompiler,
   ICompilerOptions,
+  INodeLocation,
+  ISourceSpan,
   IXmlAttributeValue,
   IXmlElement,
   IXmlNode,
+  IXmlText,
   splitFrontmatter,
   type IFrontmatterDocument,
 } from "@heleonix/hx-compiler-core"
@@ -31,13 +34,18 @@ import type { IDimension } from "@heleonix/hx-language"
 import { Errors } from "./errors/Errors"
 import { HeleonixComponentCompilerError } from "./errors/HeleonixComponentCompilerError"
 
-const CONTENT_NAME = "content"
-const VALUE_PROPERTY = "value"
 const TRUE_LITERAL = "true"
 
 const OVERRIDE_TARGET = new RegExp(
   `^${IDENTIFIER_PATTERN}(\\${COMPONENT_NAME_SEGMENT_SEPARATOR}${IDENTIFIER_PATTERN})*$`,
 )
+
+// Where compiled nodes are recorded, if anywhere, and where the parsed text starts in its source.
+interface ISite {
+  readonly locations: WeakMap<object, INodeLocation> | undefined
+
+  readonly offset: number
+}
 
 export class ComponentCompiler extends XmlCompiler<IComponentDefinition> {
   protected get rootTag(): string {
@@ -100,9 +108,16 @@ export class ComponentCompiler extends XmlCompiler<IComponentDefinition> {
     return { kind: this.kind, name: options?.name ?? "", dimension: dimension, docs }
   }
 
-  protected compileElement(root: IXmlElement, dimension: IDimension, options: ICompilerOptions): IComponentDefinition {
+  protected compileElement(
+    root: IXmlElement,
+    dimension: IDimension,
+    options: ICompilerOptions,
+    _header: IFrontmatterDocument,
+    offset: number,
+  ): IComponentDefinition {
+    const site: ISite = { locations: options.locations, offset }
     const name = options.name ?? ""
-    const children = compileChildren(root.children)
+    const children = compileChildren(root.children, site)
 
     // `.hxm` components are always declarative: their body is the children.
     // Programmatic components are TypeScript classes, discovered and registered
@@ -111,15 +126,19 @@ export class ComponentCompiler extends XmlCompiler<IComponentDefinition> {
       throw new HeleonixComponentCompilerError(Errors.rootEmpty)
     }
 
-    return {
+    const definition: IComponentDefinition = {
       tag: name,
       dimension,
       children,
     }
+
+    record(site, definition, locateTagName(root, site))
+
+    return definition
   }
 }
 
-function compileChildren(nodes: IXmlNode[]): IComponentUsage[] {
+function compileChildren(nodes: IXmlNode[], site: ISite): IComponentUsage[] {
   const result: IComponentUsage[] = []
 
   for (const node of nodes) {
@@ -130,22 +149,23 @@ function compileChildren(nodes: IXmlNode[]): IComponentUsage[] {
         continue
       }
 
-      result.push(createContentUsage(compileContentBinding(raw)))
+      result.push(createContentUsage(compileContentBinding(raw), [node], site))
 
       continue
     }
 
-    result.push(compileUsage(node))
+    result.push(compileUsage(node, site))
   }
 
   return result
 }
 
-function compileUsage(element: IXmlElement): IComponentUsage {
+function compileUsage(element: IXmlElement, site: ISite): IComponentUsage {
   const usage: IComponentUsage = {
     tag: element.tag,
   }
 
+  const location = locateTagName(element, site)
   const name = element.attributes[NAME_ATTRIBUTE]
 
   if (name) {
@@ -156,16 +176,22 @@ function compileUsage(element: IXmlElement): IComponentUsage {
     if (name.value) {
       usage.name = name.value
     }
+
+    if (location) {
+      location.nameAttribute = shift({ start: name.nameStart, end: (name.valueEnd ?? name.nameEnd) + 1 }, site)
+    }
   }
 
+  record(site, usage, location)
+
   const overrides: IComponentOverride[] = []
-  const properties = collectProperties(element, overrides)
+  const properties = collectProperties(element, overrides, site)
 
   if (properties.length > 0) {
     usage.properties = properties
   }
 
-  const children = compileElementChildren(element, overrides)
+  const children = compileElementChildren(element, overrides, site)
 
   if (children.length > 0) {
     usage.children = children
@@ -178,7 +204,7 @@ function compileUsage(element: IXmlElement): IComponentUsage {
   return usage
 }
 
-function collectProperties(element: IXmlElement, overrides: IComponentOverride[]): IComponentProperty[] {
+function collectProperties(element: IXmlElement, overrides: IComponentOverride[], site: ISite): IComponentProperty[] {
   const properties: IComponentProperty[] = []
 
   for (const attrName in element.attributes) {
@@ -190,12 +216,18 @@ function collectProperties(element: IXmlElement, overrides: IComponentOverride[]
     const target = getOverrideTarget(attrName)
 
     if (target !== undefined) {
-      addOverride(overrides, element.tag, target, compileOverrideValue(target, attribute))
+      const override = compileOverrideValue(target, attribute)
+
+      record(site, override, locateAttribute(attribute, site))
+      addOverride(overrides, element.tag, target, override)
 
       continue
     }
 
-    properties.push({ name: attrName, binding: compileAttributeBinding(attrName, attribute) })
+    const property: IComponentProperty = { name: attrName, ...compileAttributeBinding(attrName, attribute) }
+
+    record(site, property, locateAttribute(attribute, site))
+    properties.push(property)
   }
 
   return properties
@@ -235,39 +267,40 @@ function compileContentBinding(raw: string): IBindingExpression {
   return parseBindingExpression(trimmed)
 }
 
-function compileElementChildren(element: IXmlElement, overrides: IComponentOverride[]): IComponentUsage[] {
+function compileElementChildren(element: IXmlElement, overrides: IComponentOverride[], site: ISite): IComponentUsage[] {
   const childElements: IXmlElement[] = []
-  const textParts: string[] = []
+  const texts: IXmlText[] = []
 
   for (const child of element.children) {
     if (child.type === "element") {
       const target = getOverrideTarget(child.tag)
 
       if (target !== undefined) {
-        addOverride(overrides, element.tag, target, compileOverrideElement(target, child))
+        const override = compileOverrideElement(target, child, site)
+
+        record(site, override, locateTagName(child, site))
+        addOverride(overrides, element.tag, target, override)
 
         continue
       }
 
       childElements.push(child)
-    } else {
-      const raw = child.value.trim()
-
-      if (raw) {
-        textParts.push(raw)
-      }
+    } else if (child.value.trim()) {
+      texts.push(child)
     }
   }
 
-  if (childElements.length > 0 && textParts.length > 0) {
+  if (childElements.length > 0 && texts.length > 0) {
     throw new HeleonixComponentCompilerError(Errors.mixedContent, element.tag)
   }
 
-  if (textParts.length > 0) {
-    return [createContentUsage(compileContentBinding(textParts.join(" ")))]
+  if (texts.length > 0) {
+    const raw = texts.map((text) => text.value.trim()).join(" ")
+
+    return [createContentUsage(compileContentBinding(raw), texts, site)]
   }
 
-  return childElements.map(compileUsage)
+  return childElements.map((child) => compileUsage(child, site))
 }
 
 function compileOverrideValue(target: string, attribute: IXmlAttributeValue): IComponentOverride {
@@ -294,7 +327,7 @@ function compileOverrideValue(target: string, attribute: IXmlAttributeValue): IC
   return { target, binding: parseBindingExpression(value) }
 }
 
-function compileOverrideElement(target: string, element: IXmlElement): IComponentOverride {
+function compileOverrideElement(target: string, element: IXmlElement, site: ISite): IComponentOverride {
   validateTarget(target)
 
   for (const attrName in element.attributes) {
@@ -303,7 +336,7 @@ function compileOverrideElement(target: string, element: IXmlElement): IComponen
     }
   }
 
-  const children = compileChildren(element.children)
+  const children = compileChildren(element.children, site)
   const override: IComponentOverride = { target }
 
   if (children.length > 0) {
@@ -327,10 +360,45 @@ function validateTarget(target: string): void {
   }
 }
 
-function createContentUsage(binding: IBindingExpression): IComponentUsage {
-  return {
-    tag: CONTENT_TAG,
-    name: CONTENT_NAME,
-    properties: [{ name: VALUE_PROPERTY, binding }],
+// A text is a `Content` carrying its value's binding itself.
+function createContentUsage(binding: IBindingExpression, texts: readonly IXmlText[], site: ISite): IComponentUsage {
+  const usage: IComponentUsage = { tag: CONTENT_TAG, ...binding }
+
+  if (site.locations) {
+    const span = shift({ start: texts[0].start, end: texts[texts.length - 1].end }, site)
+
+    record(site, usage, { name: span, value: span })
   }
+
+  return usage
+}
+
+function record(site: ISite, node: object, location: INodeLocation | undefined): void {
+  if (site.locations && location) {
+    site.locations.set(node, location)
+  }
+}
+
+function locateTagName(element: IXmlElement, site: ISite): INodeLocation | undefined {
+  return site.locations
+    ? { name: shift({ start: element.start + 1, end: element.start + 1 + element.tag.length }, site) }
+    : undefined
+}
+
+function locateAttribute(attribute: IXmlAttributeValue, site: ISite): INodeLocation | undefined {
+  if (!site.locations) {
+    return undefined
+  }
+
+  const location: INodeLocation = { name: shift({ start: attribute.nameStart, end: attribute.nameEnd }, site) }
+
+  if (attribute.valueStart !== undefined) {
+    location.value = shift({ start: attribute.valueStart, end: attribute.valueEnd ?? attribute.valueStart }, site)
+  }
+
+  return location
+}
+
+function shift(span: ISourceSpan, site: ISite): ISourceSpan {
+  return { start: span.start + site.offset, end: span.end + site.offset }
 }

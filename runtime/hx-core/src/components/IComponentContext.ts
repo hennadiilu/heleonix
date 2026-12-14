@@ -5,6 +5,7 @@ import type { IBinder } from "../bindings/IBinder"
 import type { IComponentManager } from "./IComponentManager"
 import type { IScheduler } from "../platform/IScheduler"
 import type { IActionProvider } from "../actions/IActionProvider"
+import type { IViewportDriver } from "../platform/IViewportDriver"
 
 export interface IComponentContext {
   readonly state: IState
@@ -20,4 +21,6 @@ export interface IComponentContext {
   readonly scheduler: IScheduler
 
   readonly actions: IActionProvider
+
+  readonly viewports?: IViewportDriver
 }

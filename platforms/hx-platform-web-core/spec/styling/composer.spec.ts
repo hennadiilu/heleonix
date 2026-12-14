@@ -40,7 +40,7 @@ describe("composeRule", () => {
       composeRule({
         id: "hx-abc",
         conditions: [{ pseudo: "Hover" }],
-        declarations: { color: "{hx-text}", padding: "4px" },
+        declarations: ["color", "{hx-text}", "padding", "4px"],
       }),
     ).toBe(".hx-abc:hover { color: var(--hx-text); padding: 4px; }")
   })
@@ -48,7 +48,7 @@ describe("composeRule", () => {
   it("then wraps the rule in @media for an environment condition, keeping the resolved query", () => {
     const conditions: StyleCondition[] = [{ environment: "(max-width:600px) and (400px <= height <= 700px)" }]
 
-    expect(composeRule({ id: "hx-abc", conditions, declarations: { width: "4px" } })).toBe(
+    expect(composeRule({ id: "hx-abc", conditions, declarations: ["width", "4px"] })).toBe(
       "@media (max-width:600px) and (400px <= height <= 700px) { .hx-abc { width: 4px; } }",
     )
   })
@@ -56,7 +56,7 @@ describe("composeRule", () => {
   it("then never applies a query whose source stayed unresolved, rather than emitting var()", () => {
     const conditions: StyleCondition[] = [{ environment: "(max-width:{$Breakpoints.missing})" }]
 
-    expect(composeRule({ id: "hx-abc", conditions, declarations: { width: "4px" } })).toBe(
+    expect(composeRule({ id: "hx-abc", conditions, declarations: ["width", "4px"] })).toBe(
       "@media not all { .hx-abc { width: 4px; } }",
     )
   })
@@ -68,7 +68,7 @@ describe("composeRule", () => {
       "(max-width:1px) /* swallow the rest",
       "(max-width:1px) </style><script>",
     ]) {
-      expect(composeRule({ id: "hx-abc", conditions: [{ environment }], declarations: { width: "4px" } }))
+      expect(composeRule({ id: "hx-abc", conditions: [{ environment }], declarations: ["width", "4px"] }))
         .withContext(environment)
         .toBe("@media not all { .hx-abc { width: 4px; } }")
     }
@@ -78,8 +78,8 @@ describe("composeRule", () => {
 describe("composeKeyframes", () => {
   it("then serializes each frame selector with interpolated declarations", () => {
     const frames = {
-      "from, to": { transform: "scale(1)" },
-      "50%": { transform: "scale({hx-scale})" },
+      "from, to": ["transform", "scale(1)"],
+      "50%": ["transform", "scale({hx-scale})"],
     }
 
     expect(composeKeyframes("hx-k1", frames)).toBe(
@@ -90,7 +90,7 @@ describe("composeKeyframes", () => {
 
 describe("vendorPrefixes / declarationsToCss", () => {
   it("then emits a -webkit- alias ahead of a prefixed property, interpolating the value", () => {
-    expect(declarationsToCss({ "user-select": "none", color: "{hx-text}" })).toBe(
+    expect(declarationsToCss(["user-select", "none", "color", "{hx-text}"])).toBe(
       "-webkit-user-select: none; user-select: none; color: var(--hx-text);",
     )
   })

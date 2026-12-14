@@ -17,8 +17,7 @@ import {
   createConfigReport,
   createPackageTypeHosts,
   CompiledAssets,
-  PackageValidation,
-  PackageMetaBuilder,
+  PackageAnalysis,
   type IAssetFile,
   type IHxBuildSettings,
 } from "@heleonix/hx-plugin-core"
@@ -51,9 +50,8 @@ const DEFAULT_DEFINITION_SOURCES: Readonly<Record<Kind, Required<IHxDefinitionSo
 interface ISession {
   readonly compiled: CompiledAssets
 
-  readonly validation?: PackageValidation
-
-  readonly meta?: PackageMetaBuilder
+  // Validation and the manifest come from one analysis of the package.
+  readonly analysis?: PackageAnalysis
 }
 
 export class HxWebpackPlugin {
@@ -304,19 +302,23 @@ export class HxWebpackPlugin {
       return
     }
 
-    // Validation and the meta manifest share the package's own TypeScript projects
-    // and the compiled sources, built once per settings and reused across rebuilds.
+    // Validation and the meta manifest come from one analysis of the package -
+    // its own TypeScript projects and its dependencies' manifests - built once per
+    // settings and reused across rebuilds.
     const getSession = (): ISession => {
       if (!session) {
-        const compiled = new CompiledAssets()
-        const typeHosts = this.validate || metaFile ? createPackageTypeHosts(context, settings) : []
-
         session = {
-          compiled,
-          ...(this.validate
-            ? { validation: new PackageValidation(typeHosts, loadDependencyMetas(context), settings) }
+          compiled: new CompiledAssets(),
+          ...(this.validate || metaFile
+            ? {
+                analysis: new PackageAnalysis(
+                  context,
+                  createPackageTypeHosts(context, settings),
+                  loadDependencyMetas(context),
+                  settings,
+                ),
+              }
             : {}),
-          ...(metaFile ? { meta: new PackageMetaBuilder(context, typeHosts, compiled) } : {}),
         }
       }
 
@@ -356,7 +358,7 @@ export class HxWebpackPlugin {
       compilation.hooks.processAssets.tapPromise(
         { name: PLUGIN_NAME, stage: webpack.Compilation.PROCESS_ASSETS_STAGE_ADDITIONAL },
         async () => {
-          const { compiled, validation, meta } = getSession()
+          const { compiled, analysis } = getSession()
           const sources = [...assets.values()].map((entry) => entry.asset)
           const failed = new Set<string>()
           const byKind = {} as Record<Kind, IAssetFile[]>
@@ -382,20 +384,12 @@ export class HxWebpackPlugin {
             }
           }
 
-          if (meta && metaFile) {
-            const built = await meta.build(sources)
-
-            for (const failure of built.failures) {
-              if (!failed.has(failure.file)) {
-                compilation.errors.push(emitFailure(failure.file, failure.message))
-              }
-            }
-
-            compilation.emitAsset(toPosix(metaFile), new webpack.sources.RawSource(JSON.stringify(built.meta)))
+          if (analysis) {
+            await analysis.analyze(sources)
           }
 
-          if (validation) {
-            for (const report of await validation.collectReports(sources)) {
+          if (analysis && this.validate) {
+            for (const report of analysis.collectReports()) {
               const error = new HeleonixWebpackPluginError(Errors.validation, report.text) as unknown as WebpackError
 
               if (report.level === "error") {
@@ -404,6 +398,18 @@ export class HxWebpackPlugin {
                 compilation.warnings.push(error)
               }
             }
+          }
+
+          if (analysis && metaFile) {
+            const built = analysis.buildManifest()
+
+            for (const failure of built.failures) {
+              if (!failed.has(failure.file)) {
+                compilation.errors.push(emitFailure(failure.file, failure.message))
+              }
+            }
+
+            compilation.emitAsset(toPosix(metaFile), new webpack.sources.RawSource(JSON.stringify(built.meta)))
           }
 
           if (!ds) {

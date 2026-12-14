@@ -1,7 +1,9 @@
 import { Component } from "./Component"
-import type { DataObject } from "../common/DataObject"
+import type { ComponentData } from "./ComponentData"
+import type { ComponentParts } from "./ComponentParts"
 
 export abstract class CustomComponent<
-  TProps extends DataObject<TProps> = object,
-  TEvents extends DataObject<TEvents> = object,
-> extends Component<TProps, TEvents> {}
+  TProps extends ComponentData<TProps> = object,
+  TEvents extends ComponentData<TEvents> = object,
+  TParts extends ComponentParts<TParts> | undefined = undefined,
+> extends Component<TProps, TEvents, TParts> {}

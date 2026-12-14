@@ -21,7 +21,10 @@ function getSourceDir(dir: string): string {
 describe("built-in component contracts read from hx-core's TypeScript types", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "hx-builtin-components-"))
   const formPath = path.join(root, "src", "Form.hxm")
-  const formSource = `<Component><If value={isSaving} isNot lable="x"><Content value={label} /></If></Component>\n`
+  const formSource = `---
+props: { isSaving?: boolean; label?: string; rowId?: number }
+---
+<Component><If value={isSaving} isNot lable="x"><Content value={label} /></If><Raise name="saver" event="saved" id={rowId} source="toolbar" /><OnRaising event="saved"><Raise event="handled" id={saved.id} /></OnRaising><OnUpdating property="label"><Update property="rowId" value={3} /></OnUpdating></Component>\n`
   let context: ILanguageContext
   let diagnostics: Diagnostic[]
 
@@ -58,7 +61,6 @@ describe("built-in component contracts read from hx-core's TypeScript types", ()
     context = {
       ...(await host.snapshot(formPath)),
       index: new DefinitionIndex([]),
-      unknownReferenceSeverity: undefined,
       unusedEntrySeverity: undefined,
     }
   })
@@ -116,6 +118,68 @@ describe("built-in component contracts read from hx-core's TypeScript types", ()
 
     expect(value).toContain("isNot?: unknown")
     expect(value).toContain("a boolean operand tests truthiness")
+  })
+
+  it("then discovers `Raise` with the property it names, open to every payload field", () => {
+    const raise = context.components.find((component) => component.name === "Raise")
+
+    expect(raise?.members.map((member) => member.name)).toEqual(["event"])
+    expect(raise?.open).toBeTrue()
+  })
+
+  it("then completes `Raise`'s named property inside the tag", () => {
+    expect(collectLabels("<Component><Raise |</Component>")).toEqual(["event", "name"])
+  })
+
+  it("then shows `Raise`'s docs on hover", () => {
+    expect(hover(`<Component><Rai|se event="saved" /></Component>`)).toContain("Raises an event once, when it is built")
+  })
+
+  it("then discovers `OnRaising` with the event it handles", () => {
+    const onRaising = context.components.find((component) => component.name === "OnRaising")
+
+    expect(onRaising?.members.map((member) => member.name)).toEqual(["event", "payload", "source"])
+    expect(onRaising?.open).toBeFalse()
+  })
+
+  it("then completes `OnRaising`'s properties inside the tag", () => {
+    expect(collectLabels("<Component><OnRaising |</Component>")).toEqual(["event", "name", "payload", "source"])
+  })
+
+  it("then shows `OnRaising`'s docs on hover", () => {
+    expect(hover(`<Component><OnRai|sing event="saved" /></Component>`)).toContain("Handles events")
+  })
+
+  it("then discovers `Update` with the property it writes and the value it writes", () => {
+    const update = context.components.find((component) => component.name === "Update")
+
+    expect(update?.members.map((member) => member.name)).toEqual(["property", "value"])
+    expect(update?.open).toBeFalse()
+  })
+
+  it("then completes `Update`'s properties inside the tag", () => {
+    expect(collectLabels("<Component><Update |</Component>")).toEqual(["name", "property", "value"])
+  })
+
+  it("then shows `Update`'s docs on hover", () => {
+    expect(hover(`<Component><Upd|ate property="count" value={1} /></Component>`)).toContain(
+      "Writes `value` into `property` once, when it is built",
+    )
+  })
+
+  it("then discovers `OnUpdating` with the property it handles", () => {
+    const onUpdating = context.components.find((component) => component.name === "OnUpdating")
+
+    expect(onUpdating?.members.map((member) => member.name)).toEqual(["property", "value", "source"])
+    expect(onUpdating?.open).toBeFalse()
+  })
+
+  it("then completes `OnUpdating`'s properties inside the tag", () => {
+    expect(collectLabels("<Component><OnUpdating |</Component>")).toEqual(["name", "property", "source", "value"])
+  })
+
+  it("then shows `OnUpdating`'s docs on hover", () => {
+    expect(hover(`<Component><OnUpdat|ing property="draft" /></Component>`)).toContain("Handles changes of properties")
   })
 
   it("then reports a property its contract does not declare, and none it does", () => {

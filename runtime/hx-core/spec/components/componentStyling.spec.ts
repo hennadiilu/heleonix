@@ -31,17 +31,29 @@ class RecordingElement extends PlatformComponent {
 
 class OtherElement extends RecordingElement {}
 
-function createStyles(): { styles: StyleManager; applied: jasmine.Spy; removed: jasmine.Spy } {
+function createStyles(): {
+  styles: StyleManager
+  applied: jasmine.Spy
+  refreshed: jasmine.Spy
+  removed: jasmine.Spy
+} {
   const styles = createStyleManager({
     driver: { insertRule: () => {}, remove: () => {}, createEffect: () => ({}) as never },
   })
   const apply = styles.apply.bind(styles)
   const remove = styles.remove.bind(styles)
+  const refresh = styles.refresh.bind(styles)
 
   const applied = spyOn(styles, "apply").and.callFake(async (component: Component) => {
     await apply(component)
 
     RecordingElement.log.push("styled")
+  })
+
+  const refreshed = spyOn(styles, "refresh").and.callFake(async (component: Component) => {
+    await refresh(component)
+
+    RecordingElement.log.push("refreshed")
   })
 
   const removed = spyOn(styles, "remove").and.callFake((component: Component) => {
@@ -50,7 +62,7 @@ function createStyles(): { styles: StyleManager; applied: jasmine.Spy; removed: 
     RecordingElement.log.push("unstyled")
   })
 
-  return { styles, applied, removed }
+  return { styles, applied, refreshed, removed }
 }
 
 function createContext(components: () => IComponentManager): IComponentContext {
@@ -62,9 +74,6 @@ function createContext(components: () => IComponentManager): IComponentContext {
       bind: () => undefined,
       unbind: () => {},
       rebind: () => {},
-      getActiveEndpoints: () => [],
-      endpointActivated: emitter,
-      endpointDeactivated: emitter,
     },
     get components(): IComponentManager {
       return components()
@@ -78,7 +87,7 @@ function createManager(
   definition = { tag: "el", type: "RecordingElement" } as IComponentDefinition,
 ): ComponentManager {
   const manager = new ComponentManager(
-    { loadDefinition: () => Promise.resolve({ ...definition }) } as never,
+    { loadDefinition: () => Promise.resolve({ ...definition }), findLoadedDefinition: () => undefined } as never,
     { current: {} } as never,
     {} as never,
     new Map<string, never>([
@@ -121,8 +130,8 @@ describe("ComponentManager styling", () => {
     expect(RecordingElement.log).toEqual(["unmount", "unstyled", "destroy"])
   })
 
-  it("then restyles a component once its update is done, keeping the instance", async () => {
-    const { styles, applied } = createStyles()
+  it("then refreshes a component's style once its update keeping its children is done, keeping the instance", async () => {
+    const { styles, applied, refreshed } = createStyles()
     const manager = createManager(styles)
 
     const component = await manager.build({ tag: "el" }, undefined, undefined, undefined)
@@ -132,8 +141,9 @@ describe("ComponentManager styling", () => {
     const updated = await manager.update(component, component.usage)
 
     expect(updated).toBe(component)
-    expect(applied).toHaveBeenCalledTimes(2)
-    expect(RecordingElement.log).toEqual(["styled"])
+    expect(applied).toHaveBeenCalledTimes(1)
+    expect(refreshed).toHaveBeenCalledOnceWith(component)
+    expect(RecordingElement.log).toEqual(["refreshed"])
   })
 
   it("then replaces an instance whose update resolves to another component, and styles the replacement", async () => {

@@ -1,4 +1,4 @@
-import type { IWebDocument } from "@heleonix/hx-platform-web-core"
+import type { IWebAnimation, IWebDocument } from "@heleonix/hx-platform-web-core"
 import { ServerNode } from "./ServerNode"
 
 // The events an HTML element has an `on*` handler property for, which a client
@@ -176,6 +176,39 @@ export class ServerDocument implements IWebDocument<ServerNode> {
     }
   }
 
+  public removeChildren(parent: ServerNode, nodes: readonly ServerNode[]): void {
+    for (const node of nodes) {
+      if (node.parent === parent) {
+        node.parent = undefined
+      }
+    }
+
+    const children = parent.children
+    let kept = 0
+
+    for (const child of children) {
+      if (typeof child === "string" || child.parent === parent) {
+        children[kept++] = child
+      }
+    }
+
+    children.length = kept
+  }
+
+  public cloneNode(node: ServerNode): ServerNode {
+    return node.clone()
+  }
+
+  public findFirstChild(node: ServerNode): ServerNode | undefined {
+    return this.findElementFrom(node.children, 0)
+  }
+
+  public findNextSibling(node: ServerNode): ServerNode | undefined {
+    const siblings = node.parent?.children
+
+    return siblings ? this.findElementFrom(siblings, siblings.indexOf(node) + 1) : undefined
+  }
+
   public setText(node: ServerNode, text: string): void {
     for (const child of node.children) {
       if (typeof child !== "string") {
@@ -184,6 +217,15 @@ export class ServerDocument implements IWebDocument<ServerNode> {
     }
 
     node.children.splice(0, node.children.length, ...(text ? [text] : []))
+    node.rules = undefined
+  }
+
+  public insertRules(node: ServerNode, rules: readonly string[], index: number): void {
+    ;(node.rules ??= []).splice(index, 0, ...rules)
+  }
+
+  public deleteRule(node: ServerNode, index: number): void {
+    node.rules?.splice(index, 1)
   }
 
   public hasEvent(_node: ServerNode, name: string): boolean {
@@ -263,16 +305,54 @@ export class ServerDocument implements IWebDocument<ServerNode> {
     node.styles.delete(name)
   }
 
-  public addClass(node: ServerNode, name: string): void {
-    node.classes.add(name)
+  public addClasses(node: ServerNode, names: readonly string[]): void {
+    for (const name of names) {
+      node.classes.add(name)
+    }
   }
 
   public removeClass(node: ServerNode, name: string): void {
     node.classes.delete(name)
   }
 
+  public setNodeData(node: ServerNode, data: unknown): void {
+    node.data = data
+  }
+
+  public findNodeData(node: ServerNode): unknown {
+    return node.data
+  }
+
   public listen(): () => void {
     return () => {}
+  }
+
+  // A server lays nothing out: no box, no scroller, nothing to hear or scroll -
+  // so a list renders what it renders before it knows what is in view.
+  public readBox(): undefined {
+    return undefined
+  }
+
+  public readViewBox(): undefined {
+    return undefined
+  }
+
+  public findScroller(): undefined {
+    return undefined
+  }
+
+  public watchScroll(): () => void {
+    return () => {}
+  }
+
+  public watchSize(): () => void {
+    return () => {}
+  }
+
+  public scrollBy(): void {}
+
+  public readAnimations(): readonly IWebAnimation[] {
+    return []
   }
 
   private isTextProperty(node: ServerNode, name: string): boolean {
@@ -285,6 +365,18 @@ export class ServerDocument implements IWebDocument<ServerNode> {
 
   private formatValue(value: unknown): string {
     return String(value)
+  }
+
+  private findElementFrom(children: readonly (ServerNode | string)[], start: number): ServerNode | undefined {
+    for (let i = start; i < children.length; i++) {
+      const child = children[i]
+
+      if (typeof child !== "string") {
+        return child
+      }
+    }
+
+    return undefined
   }
 
   private detach(node: ServerNode): void {

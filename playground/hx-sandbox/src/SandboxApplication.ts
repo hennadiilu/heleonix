@@ -6,7 +6,13 @@ import { CompiledConfigDefinitionSource } from "hx-compiled-configs"
 import { CompiledStyleDefinitionSource } from "hx-compiled-styles"
 import { CompiledThemeDefinitionSource } from "hx-compiled-themes"
 import { TruncateConverter } from "./TruncateConverter"
+import { IncrementConverter } from "./IncrementConverter"
 import { SignInAction } from "./SignInAction"
+import { AddTodoAction } from "./AddTodoAction"
+import { RemoveTodoAction } from "./RemoveTodoAction"
+import { ReverseTodosAction } from "./ReverseTodosAction"
+import { LoadRowsAction } from "./LoadRowsAction"
+import { LoadMessagesAction } from "./LoadMessagesAction"
 import { SessionService } from "./SessionService"
 import dimensions from "../hx.dimensions.json"
 
@@ -30,8 +36,8 @@ export class SandboxApplication extends Application {
       themeDefinition: {
         sources: [CompiledThemeDefinitionSource],
       },
-      converters: [TruncateConverter],
-      actions: [SignInAction],
+      converters: [TruncateConverter, IncrementConverter],
+      actions: [SignInAction, AddTodoAction, RemoveTodoAction, ReverseTodosAction, LoadRowsAction, LoadMessagesAction],
       services: [SessionService],
     })
   }

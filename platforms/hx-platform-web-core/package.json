@@ -22,7 +22,7 @@
   },
   "scripts": {
     "clean": "rimraf dist temp",
-    "build": "node tools/generateMeta.mjs && rollup -c",
+    "build": "node tools/generateMeta.mjs && node tools/generateEventPayloads.mjs && rollup -c",
     "dts": "api-extractor run -l",
     "test": "tsx --tsconfig ../../tsconfig.json ../../tools/runSpecs.ts"
   },
@@ -48,6 +48,8 @@
     "hx.meta.json"
   ],
   "devDependencies": {
-    "@vscode/web-custom-data": "^0.6.3"
+    "@vscode/web-custom-data": "^0.6.3",
+    "prettier": "^3.8.2",
+    "typescript": "^6.0.2"
   }
 }

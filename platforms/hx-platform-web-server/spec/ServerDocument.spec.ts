@@ -68,7 +68,7 @@ describe("ServerDocument", () => {
     it("then reads a class or style attribute into the classes and styles that effects write", () => {
       const { document, node } = createElement("div")
 
-      document.addClass(node, "hx-a")
+      document.addClasses(node, ["hx-a"])
       document.setAttribute(node, "class", " lead  wide ")
       document.setAttribute(node, "style", "color: red; ; margin:0")
 

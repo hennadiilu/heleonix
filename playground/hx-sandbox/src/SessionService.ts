@@ -8,7 +8,10 @@ export class SessionService extends Service {
     return this.user
   }
 
-  public setUser(user: string): void {
+  /** Signs a user in, taking a moment as a request to a server would. */
+  public async signIn(user: string): Promise<void> {
+    await new Promise((resolve) => setTimeout(resolve, 500))
+
     this.user = user
   }
 }

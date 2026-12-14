@@ -2,8 +2,8 @@ import { DefinitionSource, StyleDefinitionLoader } from "@heleonix/hx-core"
 import { DimensionManager } from "../../src/dimensions/DimensionManager"
 import type { IStyleDefinition } from "@heleonix/hx-language"
 
-const base: IStyleDefinition = { name: "Button", dimension: {}, rules: { "": { color: "red" } } }
-const branded: IStyleDefinition = { name: "Button", dimension: { brand: "b" }, rules: { "": { color: "blue" } } }
+const base: IStyleDefinition = { name: "Button", dimension: {}, rules: ["", ["color", "red"]] }
+const branded: IStyleDefinition = { name: "Button", dimension: { brand: "b" }, rules: ["", ["color", "blue"]] }
 
 class DeferredSource extends DefinitionSource<IStyleDefinition> {
   public readonly pending: { resolve(definitions: readonly IStyleDefinition[]): void; reject(error: Error): void }[] =
@@ -30,13 +30,13 @@ describe("DefinitionLoader", () => {
       void dimensions.update({ brand: "b" })
       source.pending[0].resolve([base, branded])
 
-      expect((await started)?.rules).toEqual({ "": { color: "red" } })
+      expect((await started)?.rules).toEqual(["", ["color", "red"]])
 
       const switched = loader.loadDefinition("Button")
 
       source.pending[1].resolve([base, branded])
 
-      expect((await switched)?.rules).toEqual({ "": { color: "blue" } })
+      expect((await switched)?.rules).toEqual(["", ["color", "blue"]])
     })
   })
 
@@ -60,7 +60,7 @@ describe("DefinitionLoader", () => {
       const after = loader.loadDefinition("Button")
 
       expect(source.pending.length).toBe(2)
-      expect((await after)?.rules).toEqual({ "": { color: "blue" } })
+      expect((await after)?.rules).toEqual(["", ["color", "blue"]])
     })
 
     it("then settles even when a load fails, leaving the failure for the next load to retry", async () => {
@@ -110,7 +110,7 @@ describe("DefinitionLoader", () => {
 
       source.pending[1].resolve([base])
 
-      expect((await retried)?.rules).toEqual({ "": { color: "red" } })
+      expect((await retried)?.rules).toEqual(["", ["color", "red"]])
     })
   })
 })

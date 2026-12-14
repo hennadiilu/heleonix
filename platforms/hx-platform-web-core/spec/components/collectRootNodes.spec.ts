@@ -1,13 +1,19 @@
 import type { Component, IComponentContext } from "@heleonix/hx-core"
 import { WebPlatformComponent } from "../../src/components/WebPlatformComponent"
 import { collectRootNodes } from "../../src/components/collectRootNodes"
-import { FakeNode, FakeWebDocument } from "../webDocumentFakes"
+import { WebEventDispatcher } from "../../src/events/WebEventDispatcher"
+import { createImmediateScheduler, FakeNode, FakeWebDocument } from "../webDocumentFakes"
 
 const document = new FakeWebDocument()
 
 function createElement(tag: string, children: Component[] = []): { component: Component; node: FakeNode } {
   const node = new FakeNode(tag)
-  const component = WebPlatformComponent.adopt({} as IComponentContext, document, node)
+  const component = WebPlatformComponent.adopt(
+    {} as IComponentContext,
+    document,
+    new WebEventDispatcher(document, createImmediateScheduler()),
+    node,
+  )
 
   Object.defineProperty(component, "children", { value: children })
 

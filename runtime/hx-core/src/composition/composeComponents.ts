@@ -59,6 +59,7 @@ export function composeComponents(
     components,
     scheduler: deps.runtime.scheduler,
     actions: deps.actions,
+    viewports: deps.runtime.viewportDriver,
   }
 
   return { components, componentContext }

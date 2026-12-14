@@ -1,4 +1,4 @@
-import type { IQualifierArg } from "@heleonix/hx-language"
+import type { IMemberType } from "@heleonix/hx-language"
 
 export interface IDiscoveredQualifier {
   className: string
@@ -15,5 +15,8 @@ export interface IDiscoveredQualifier {
 
   docs?: string
 
-  args: IQualifierArg[]
+  args: IMemberType[]
+
+  // It extends `PulseQualifier`: its rules apply for a pulse each time something happens.
+  pulse: boolean
 }

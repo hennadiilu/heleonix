@@ -9,9 +9,10 @@ const PROPERTY_PREFIX = /^[A-Za-z_]?\w*$/
 
 const INTERPOLATION_LEADS = "$@#"
 
-// A `{` in a declaration value (`width: {size}px`, `content: '{label}'`) or in a
-// media query's parentheses (`@media (max-width: {maxWidth}px)`) reads one of
-// the styled component's own properties.
+// A `{` in a declaration value (`width: {size}px`, `content: '{label}'`), in a
+// media query's parentheses (`@media (max-width: {maxWidth}px)`) or in a
+// qualifier's arguments (`@hx-if(value: {isSaving})`) reads one of the styled
+// component's own properties.
 export function completeProperty(
   doc: TextDocument,
   offset: number,
@@ -93,5 +94,5 @@ function readsProperty(text: string, brace: number): boolean {
     i++
   }
 
-  return declaration || (depth > 0 && head.trimStart().startsWith("@media"))
+  return declaration || (depth > 0 && /^@(media|hx-)/.test(head.trimStart()))
 }

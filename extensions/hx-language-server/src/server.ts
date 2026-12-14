@@ -26,7 +26,7 @@ import { resolveSettings } from "./settings/resolveSettings"
 import { WorkspaceConfigs } from "./settings/WorkspaceConfigs"
 import { toDiagnosticSeverity } from "./lsp/toDiagnosticSeverity"
 import { UNUSED_ENTRY_CODE } from "./lsp/UNUSED_ENTRY_CODE"
-import { AnalyzerHost, ANALYZER_EXTS } from "./analysis/AnalyzerHost"
+import { AnalyzerHost, ANALYZER_EXTS, TYPE_SOURCE_EXTS } from "./analysis/AnalyzerHost"
 import { ComponentLanguageService } from "./languages/component/ComponentLanguageService"
 import { StylingLanguageService } from "./languages/styling/StylingLanguageService"
 import { ConfigLanguageService } from "./languages/config/ConfigLanguageService"
@@ -41,7 +41,6 @@ const RELOAD_COMMAND = "heleonix.reloadDefinitions"
 const LOCKFILES = ["pnpm-lock.yaml", "package-lock.json", "yarn.lock", "bun.lock", "bun.lockb"]
 // TypeScript sources the analysis discovers classes in (converters, actions,
 // style qualifiers, components), and the files that define which projects exist.
-const TYPE_SOURCE_EXTS = new Set([".ts", ".tsx", ".mts", ".cts"])
 const TYPE_SOURCE_PATTERN = "**/*.{ts,tsx,mts,cts}"
 const TYPE_PROJECT_PATTERN = "**/{tsconfig*.json,package.json,pnpm-workspace.yaml,lerna.json}"
 const WATCH_ALL = WatchKind.Create | WatchKind.Change | WatchKind.Delete
@@ -245,7 +244,7 @@ connection.onDidChangeWatchedFiles((params) => {
         scheduleUpdate(filePath, undefined)
       }
     } else if (TYPE_SOURCE_EXTS.has(ext)) {
-      scheduleTypes()
+      scheduleTypes(filePath)
     } else if (isTypeProjectFile(name)) {
       scheduleProjects()
     } else {
@@ -265,6 +264,7 @@ documents.onDidOpen((event) => {
     scheduleConfigs()
   } else {
     validate(event.document)
+    void publishTypeSourceDiagnostics([])
   }
 })
 
@@ -371,6 +371,7 @@ const pendingUpdate = new Map<string, string | undefined>()
 const pendingRemove = new Set<string>()
 let pendingReload = false
 let pendingTypes = false
+const pendingTypeSources = new Set<string>()
 let pendingProjects = false
 let pendingConfigs = false
 let flushTimer: NodeJS.Timeout | undefined
@@ -392,8 +393,9 @@ function scheduleReload(): void {
   arm()
 }
 
-function scheduleTypes(): void {
+function scheduleTypes(filePath: string): void {
   pendingTypes = true
+  pendingTypeSources.add(filePath)
   arm()
 }
 
@@ -450,7 +452,10 @@ async function flush(): Promise<void> {
     analyzerHost.invalidateScopes()
   }
 
-  refreshAllDiagnostics()
+  const saved = [...pendingTypeSources]
+
+  pendingTypeSources.clear()
+  refreshAllDiagnostics(saved)
 }
 
 // --- Diagnostics -------------------------------------------------------------
@@ -527,11 +532,36 @@ function publishConfigErrors(): void {
   configErrorUris = current
 }
 
-function refreshAllDiagnostics(): void {
+function refreshAllDiagnostics(savedTypeSources: readonly string[] = []): void {
   for (const doc of documents.all()) {
     if (!isConfigDocument(doc)) {
       validate(doc)
     }
+  }
+
+  void publishTypeSourceDiagnostics(savedTypeSources)
+}
+
+// What is found about a class's contract shows in its TypeScript source, which
+// the host does not send here: once its package is analyzed - a template of it
+// is open, or a source of it saved.
+async function publishTypeSourceDiagnostics(saved: readonly string[]): Promise<void> {
+  if (!settings.diagnosticsEnabled) {
+    return
+  }
+
+  const open = documents
+    .all()
+    .filter((doc) => !isConfigDocument(doc))
+    .map((doc) => uriToPath(doc.uri))
+    .filter((filePath): filePath is string => filePath !== undefined)
+
+  if (open.length === 0 && saved.length === 0) {
+    return
+  }
+
+  for (const [source, diagnostics] of await analyzerHost.diagnoseTypeSources([...open, ...saved])) {
+    void connection.sendDiagnostics({ uri: pathToFileURL(source).href, diagnostics })
   }
 }
 
@@ -542,10 +572,6 @@ async function createLanguageContext(doc: TextDocument): Promise<ILanguageContex
 
   return {
     index: registry.getIndex(analyzerHost.getPackageScope(filePath)),
-    // The unresolved-reference family migrated to the shared analyzer (codes
-    // HX_ANALYZER_0001-0003, severity from the same setting) - the legacy
-    // in-service check stays off so findings are never doubled.
-    unknownReferenceSeverity: undefined,
     unusedEntrySeverity: toDiagnosticSeverity(configs.resolveLevel(UNUSED_ENTRY_CODE, "information", filePath)),
     ...(await analyzerHost.snapshot(filePath)),
   }

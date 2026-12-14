@@ -1,37 +1,15 @@
-import { CLOSE } from "./CLOSE"
-import { OPEN } from "./OPEN"
-
-const QUOTES = "'\""
+import { findOnTopLevel } from "./findOnTopLevel"
 
 export function splitOnTopLevel(input: string, separator: string): string[] {
-  const result: string[] = []
-  const len = input.length
-  let depth = 0
-  let quote = ""
+  const parts: string[] = []
   let start = 0
 
-  for (let i = 0; i < len; i++) {
-    const ch = input.charAt(i)
-
-    if (quote) {
-      if (ch === quote) {
-        quote = ""
-      }
-    } else if (QUOTES.indexOf(ch) >= 0) {
-      quote = ch
-    } else if (ch === OPEN) {
-      depth++
-    } else if (ch === CLOSE) {
-      if (depth > 0) {
-        depth--
-      }
-    } else if (ch === separator && depth === 0) {
-      result.push(input.slice(start, i))
-      start = i + 1
-    }
+  for (let at = findOnTopLevel(input, separator); at >= 0; at = findOnTopLevel(input, separator, start)) {
+    parts.push(input.slice(start, at))
+    start = at + separator.length
   }
 
-  result.push(input.slice(start))
+  parts.push(input.slice(start))
 
-  return result
+  return parts
 }

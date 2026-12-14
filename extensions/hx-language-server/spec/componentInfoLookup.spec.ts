@@ -11,24 +11,25 @@ import {
 const button: IComponentInfo = {
   name: "button",
   open: true,
+  events: [],
   docs: "* The button element represents a clickable button. ",
   members: [
-    { name: "type", optional: true, kind: "enum", enumValues: ["button", "submit", "reset"], isFunction: false },
-    { name: "disabled", optional: true, kind: "boolean", isFunction: false },
-    { name: "id", optional: true, kind: "unknown", isFunction: false, docs: "A unique identifier." },
+    { name: "type", optional: true, kind: "enum", enumValues: ["button", "submit", "reset"] },
+    { name: "disabled", optional: true, kind: "boolean" },
+    { name: "id", optional: true, kind: "unknown", docs: "A unique identifier." },
   ],
 }
 
 const greeting: IComponentInfo = {
   name: "Greeting",
   open: false,
+  events: [],
   members: [
     {
       name: "variant",
       optional: true,
       kind: "enum",
       enumValues: ["primary", "secondary"],
-      isFunction: false,
       docs: "Visual emphasis.",
     },
   ],

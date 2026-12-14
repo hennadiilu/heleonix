@@ -7,6 +7,7 @@ import type {
   IScheduler,
   IStyleDriver,
   IThemeDriver,
+  IViewportDriver,
 } from "@heleonix/hx-core"
 import type { IWebDocument } from "./IWebDocument"
 import type { IWebEventLoop } from "./IWebEventLoop"
@@ -14,16 +15,20 @@ import { RootElement } from "./elements/RootElement"
 import { collectRootNodes } from "./components/collectRootNodes"
 import { WebComponentDefinitionSource } from "./components/WebComponentDefinitionSource"
 import { WebComponentDriver } from "./components/WebComponentDriver"
+import { WebEventDispatcher } from "./events/WebEventDispatcher"
 import { WebPlatformComponent } from "./components/WebPlatformComponent"
 import { WebScheduler } from "./WebScheduler"
 import { WebThemeDriver } from "./theming/WebThemeDriver"
 import { WebStyleSheet } from "./styling/WebStyleSheet"
 import { WebStyleDriver } from "./styling/WebStyleDriver"
+import { WebViewportDriver } from "./viewport/WebViewportDriver"
 
 export abstract class WebApplicationRuntime<TNode> extends ApplicationRuntime {
   private readonly document: IWebDocument<TNode>
 
   private readonly rootElement: RootElement<TNode>
+
+  private readonly events: WebEventDispatcher<TNode>
 
   private readonly webComponentDriver: WebComponentDriver<TNode>
 
@@ -33,14 +38,22 @@ export abstract class WebApplicationRuntime<TNode> extends ApplicationRuntime {
 
   private webStyleDriver: WebStyleDriver<TNode> | undefined
 
+  private readonly webViewportDriver: WebViewportDriver<TNode>
+
   protected constructor(document: IWebDocument<TNode>, eventLoop: IWebEventLoop) {
     super()
 
     this.document = document
     this.rootElement = new RootElement(document)
-    this.webComponentDriver = new WebComponentDriver(document, this.rootElement)
     this.webScheduler = new WebScheduler(eventLoop)
+    this.events = new WebEventDispatcher(document, this.webScheduler)
+    this.webComponentDriver = new WebComponentDriver(document, this.rootElement, this.events)
     this.webThemeDriver = new WebThemeDriver(this.rootElement, this.webScheduler)
+    this.webViewportDriver = new WebViewportDriver(document, eventLoop, this.webScheduler)
+  }
+
+  public override get viewportDriver(): IViewportDriver {
+    return this.webViewportDriver
   }
 
   public get componentDriver(): IComponentDriver {
@@ -83,6 +96,8 @@ export abstract class WebApplicationRuntime<TNode> extends ApplicationRuntime {
     this.webScheduler.clear()
 
     this.webThemeDriver.clear()
+
+    this.events.clear()
 
     this.rootElement.clear()
 

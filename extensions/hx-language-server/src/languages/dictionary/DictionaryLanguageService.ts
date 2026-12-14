@@ -30,7 +30,7 @@ export class DictionaryLanguageService implements ILanguageService {
   ]
 
   public diagnose(doc: TextDocument, context: ILanguageContext): Diagnostic[] {
-    return diagnoseDictionary(doc, context.index, context.unknownReferenceSeverity, context.unusedEntrySeverity)
+    return diagnoseDictionary(doc, context.index, context.unusedEntrySeverity)
   }
 
   public complete(doc: TextDocument, position: Position, context: ILanguageContext): CompletionItem[] {
@@ -42,7 +42,7 @@ export class DictionaryLanguageService implements ILanguageService {
     return (
       completeFrontmatter(doc, offset, text, line) ??
       completeEntryReference(doc, offset, line, context.index) ??
-      completeParameter(doc, position, context.index) ??
+      completeParameter(doc, position, context) ??
       completeEntryKey(doc, position, "dictionary", context.index) ??
       []
     )

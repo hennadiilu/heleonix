@@ -2,7 +2,7 @@ import type { IScheduler, ITheme } from "@heleonix/hx-core"
 import { WebThemeDriver } from "../../src/theming/WebThemeDriver"
 import type { RootElement } from "../../src/elements/RootElement"
 import type { StyleSheetElement } from "../../src/elements/StyleSheetElement"
-import { immediate } from "../webDocumentFakes"
+import { FakeSheet, immediate } from "../webDocumentFakes"
 
 const createTheme = (variables: ITheme["variables"]): ITheme => ({ variables, fontFaces: {}, counterStyles: {} })
 
@@ -17,7 +17,7 @@ function createDriver(scheduler: IScheduler = immediate): {
     publishVariable: (property: string, value: string): void => void published.set(property, value),
     unpublishVariable: (property: string): void => void published.delete(property),
     createSheet: (): StyleSheetElement => {
-      const sheet = { textContent: null }
+      const sheet = new FakeSheet()
 
       sheets.push(sheet)
 
@@ -85,7 +85,7 @@ describe("WebThemeDriver", () => {
   it("then writes the theme's at-rules into one sheet, so the next theme's replace them", () => {
     const { driver, sheets } = createDriver()
 
-    driver.apply({ ...createTheme({}), counterStyles: { thumbs: { system: "cyclic" } } })
+    driver.apply({ ...createTheme({}), counterStyles: { thumbs: ["system", "cyclic"] } })
 
     expect(sheets[0].textContent).toBe("@counter-style thumbs { system: cyclic; }")
 

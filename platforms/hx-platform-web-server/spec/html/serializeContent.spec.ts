@@ -23,6 +23,38 @@ describe("serializeContent", () => {
     expect(serializeContent(document.root)).toBe('<style>.a > .b { content: "<\\/style>"; }</style>')
   })
 
+  it("then writes a style element's rules as its text, one a line, in their positions", () => {
+    const document = new ServerDocument()
+    const node = document.createElement("style")
+
+    document.insertChild(document.root, node, undefined)
+    document.insertRules(node, [".b { color: red; }"], 0)
+    document.insertRules(node, ['.a { content: "</style>"; }', ".x { color: red; }"], 0)
+    document.deleteRule(node, 1)
+    document.insertRules(node, [".c { color: green; }"], 2)
+    document.insertRules(node, [".d { color: blue; }"], 3)
+    document.deleteRule(node, 2)
+
+    expect(serializeContent(document.root)).toBe(
+      '<style>.a { content: "<\\/style>"; }\n.b { color: red; }\n.d { color: blue; }</style>',
+    )
+  })
+
+  it("then drops a style element's rules when its text is written, and keeps them in a copy", () => {
+    const document = new ServerDocument()
+    const node = document.createElement("style")
+
+    document.insertRules(node, [".a { color: red; }"], 0)
+
+    const copy = document.cloneNode(node)
+
+    document.setText(node, ".b { color: blue; }")
+    document.insertChild(document.root, node, undefined)
+    document.insertChild(document.root, copy, undefined)
+
+    expect(serializeContent(document.root)).toBe("<style>.b { color: blue; }</style><style>.a { color: red; }</style>")
+  })
+
   it("then renders a void element without content or closing tag", () => {
     const document = new ServerDocument()
     const node = document.createElement("input")
@@ -40,7 +72,7 @@ describe("serializeAttributes", () => {
     const node = document.createElement("div")
 
     document.setAttribute(node, "data-hx-1a2b", "")
-    document.addClass(node, "hx-a")
+    document.addClasses(node, ["hx-a"])
     document.setStyleProperty(node, "--hx-p", "5")
     document.setStyleProperty(node, "color", "red")
 

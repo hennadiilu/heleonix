@@ -25,6 +25,10 @@ export class ThemeManager implements IClearable {
     return this.loader.loadTheme(this.name)
   }
 
+  public findLoadedTheme(): IThemeDefinition | null | undefined {
+    return this.loader.findLoadedTheme(this.name)
+  }
+
   // Each apply is numbered so a theme that loads slowly for a dimension already
   // switched away from cannot overwrite the newer one. A dimension without a
   // theme publishes an empty one, so nothing of the previous theme lingers.
@@ -73,10 +77,11 @@ export class ThemeManager implements IClearable {
   }
 
   private scopeDescriptors(descriptors: IStyleDeclarations): IStyleDeclarations {
-    const scoped: IStyleDeclarations = {}
+    const scoped: IStyleDeclarations = new Array<string>(descriptors.length)
 
-    for (const [descriptor, value] of Object.entries(descriptors)) {
-      scoped[descriptor] = this.scopeAliases(value)
+    for (let i = 0; i < descriptors.length; i += 2) {
+      scoped[i] = descriptors[i]
+      scoped[i + 1] = this.scopeAliases(descriptors[i + 1])
     }
 
     return scoped

@@ -1,3 +1,4 @@
+import type { IStyleDeclarations } from "@heleonix/hx-language"
 import type { StyleCondition } from "../styling/StyleCondition"
 
 export interface IStyleRule {
@@ -5,5 +6,5 @@ export interface IStyleRule {
 
   readonly conditions: readonly StyleCondition[]
 
-  readonly declarations: Readonly<Record<string, string>>
+  readonly declarations: Readonly<IStyleDeclarations>
 }

@@ -1,5 +1,8 @@
 import type { Component } from "@heleonix/hx-core"
 import { WebPlatformComponent } from "./WebPlatformComponent"
+import { appendRootNodes } from "./appendRootNodes"
+
+const NO_NODES: readonly never[] = Object.freeze([])
 
 // A component renders into the top-level web elements of its subtree: its own
 // element, or - for a component without one - the first web element down each
@@ -10,5 +13,19 @@ export function collectRootNodes<TNode>(component: Component): readonly TNode[] 
     return (component as WebPlatformComponent<TNode>).roots
   }
 
-  return component.children.flatMap((child) => collectRootNodes<TNode>(child))
+  const children = component.children
+
+  if (children.length === 0) {
+    return NO_NODES
+  }
+
+  if (children.length === 1) {
+    return collectRootNodes<TNode>(children[0])
+  }
+
+  const nodes: TNode[] = []
+
+  appendRootNodes(component, nodes)
+
+  return nodes
 }

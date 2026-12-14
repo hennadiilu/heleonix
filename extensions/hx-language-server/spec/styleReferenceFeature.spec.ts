@@ -20,7 +20,6 @@ function createIndex(): DefinitionIndex {
 function createContext(): ILanguageContext {
   return {
     index: createIndex(),
-    unknownReferenceSeverity: undefined,
     unusedEntrySeverity: undefined,
     converters: [],
     actions: [],
@@ -28,6 +27,7 @@ function createContext(): ILanguageContext {
     themeTokens: new Map([["Colors.primary", "#0f62fe"]]),
     qualifiers: [],
     controlNames: new Map(),
+    scopes: new Map(),
   } as unknown as ILanguageContext
 }
 

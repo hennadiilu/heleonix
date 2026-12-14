@@ -4,10 +4,13 @@ import type { PlatformComponent } from "./PlatformComponent"
 import type { StateChangedHandler } from "../state/StateChangedHandler"
 import type { MaybePromise } from "../common/MaybePromise"
 import { thenMaybe } from "../common/thenMaybe"
+import { isThenable } from "../common/isThenable"
 import { matchesOperand } from "../common/matchesOperand"
 import { HeleonixError } from "../errors/HeleonixError"
 import { Errors } from "../errors/Errors"
 import { reconcileBindings } from "./reconcileBindings"
+import { StateAccess } from "../state/StateAccess"
+import type { NoParts } from "./NoParts"
 
 const VALUE_PROPERTY = "value"
 
@@ -30,16 +33,20 @@ function hasProperty(properties: IComponentProperty[] | undefined, name: string)
  * compare it against an operand - the condition vocabulary of `@hx-if` in styles. It adds no element and no name
  * level of its own, so its children are addressed and styled as if they stood in its place.
  */
-export class If extends Component<{
-  /** The condition subject: any binding source - `{isSaving}`, `{sub:isInvalid}`, `{@Dict.key}`, `{#Config.path}`. */
-  value: unknown
+export class If extends Component<
+  {
+    /** The condition subject: any binding source - `{isSaving}`, `{sub:isInvalid}`, `{@Dict.key}`, `{#Config.path}`. */
+    value: unknown
 
-  /** Renders while the subject equals this operand; a boolean operand tests truthiness (`{false}` negates). */
-  is?: string | number | boolean
+    /** Renders while the subject equals this operand; a boolean operand tests truthiness (`{false}` negates). */
+    is?: string | number | boolean
 
-  /** Renders while the subject differs from this operand; a boolean operand tests truthiness (bare `isNot` negates). */
-  isNot?: string | number | boolean
-}> {
+    /** Renders while the subject differs from this operand; a boolean operand tests truthiness (bare `isNot` negates). */
+    isNot?: string | number | boolean
+  },
+  object,
+  NoParts
+> {
   public static readonly hxName = "If"
 
   private isActive = false
@@ -47,55 +54,65 @@ export class If extends Component<{
   // The build, each flip and each update, one after another: a flip the
   // initial binding writes trigger, or one arriving while children still
   // build, waits for them instead of racing them.
-  private rendering: Promise<void> = Promise.resolve()
+  private rendering: Promise<void> | undefined = undefined
 
-  public override async build(
+  // A flip heard while the build runs waits for it, and finds nothing to flip
+  // when the build failed.
+  private isBuilt = false
+
+  public override build(
     fqName: string,
     definition: IComponentDefinition,
     usage: IComponentUsage,
     parent: Component | undefined,
     scopedParent: Component | undefined,
     platformParent: PlatformComponent | undefined,
-  ): Promise<void> {
-    await super.build(fqName, definition, usage, parent, scopedParent, platformParent)
+  ): MaybePromise<void> {
+    return thenMaybe(super.build(fqName, definition, usage, parent, scopedParent, platformParent), () =>
+      this.enqueue(() =>
+        thenMaybe(this.applyBindings(collectConditionProperties(usage.properties)), () => {
+          this.isActive = this.evaluateCondition()
 
-    await this.enqueue(async () => {
-      await this.applyBindings(collectConditionProperties(usage.properties))
+          const attached = this.isActive
+            ? this.attachChildren(usage.children, parent, scopedParent, platformParent)
+            : undefined
 
-      this.isActive = this.evaluateCondition()
-
-      if (this.isActive) {
-        await this.attachChildren(usage.children, parent, scopedParent, platformParent)
-      }
-    })
+          return thenMaybe(attached, () => {
+            this.isBuilt = true
+          })
+        }),
+      ),
+    )
   }
 
-  public override update(newDefinition: IComponentDefinition, newUsage: IComponentUsage): Promise<void> {
-    return this.enqueue(async () => {
+  public override update(newDefinition: IComponentDefinition, newUsage: IComponentUsage): MaybePromise<void> {
+    return this.enqueue(() => {
       if (this.isDestroyed) {
         return
       }
 
       const oldProperties = this.usage.properties
 
-      await super.update(newDefinition, newUsage)
+      return thenMaybe(super.update(newDefinition, newUsage), () => {
+        const bound = reconcileBindings(
+          collectConditionProperties(oldProperties),
+          collectConditionProperties(newUsage.properties),
+          (property) => this.applyBinding(property),
+          (property) => this.removeBinding(property),
+          (property) => this.refreshBinding(property),
+        )
 
-      await reconcileBindings(
-        collectConditionProperties(oldProperties),
-        collectConditionProperties(newUsage.properties),
-        this.applyBinding,
-        this.removeBinding,
-        this.refreshBinding,
-      )
+        return thenMaybe(bound, () => {
+          this.isActive = this.evaluateCondition()
 
-      this.isActive = this.evaluateCondition()
-
-      await this.reconcileChildren(
-        this.isActive ? newUsage.children : undefined,
-        this.parent,
-        this.scopedParent,
-        this.platformParent,
-      )
+          return this.reconcileChildren(
+            this.isActive ? newUsage.children : undefined,
+            this.parent,
+            this.scopedParent,
+            this.platformParent,
+          )
+        })
+      })
     })
   }
 
@@ -107,12 +124,28 @@ export class If extends Component<{
     super.destroy()
   }
 
-  private enqueue(work: () => Promise<void>): Promise<void> {
-    const queued = this.rendering.catch(() => undefined).then(work)
+  // Runs at once while nothing renders; otherwise after what renders, done or failed.
+  private enqueue(work: () => MaybePromise<void>): MaybePromise<void> {
+    if (this.rendering !== undefined) {
+      return this.track(this.rendering.catch(() => undefined).then(work))
+    }
 
-    this.rendering = queued
+    const done = work()
 
-    return queued
+    return isThenable(done) ? this.track(Promise.resolve(done)) : done
+  }
+
+  private track(rendering: Promise<void>): Promise<void> {
+    const settle = (): void => {
+      if (this.rendering === rendering) {
+        this.rendering = undefined
+      }
+    }
+
+    this.rendering = rendering
+    rendering.then(settle, settle)
+
+    return rendering
   }
 
   // Presence is lexical, as in `@hx-if`: `is={unset}` compares against
@@ -133,7 +166,7 @@ export class If extends Component<{
   }
 
   private readValue(propertyName: string): unknown {
-    return this.context.state.getValue(this.context.components.getTargetFQPropertyName(this, propertyName))
+    return StateAccess.read(this.context.state, this, propertyName)
   }
 
   private applyBindings(properties: IComponentProperty[] | undefined): MaybePromise<void> {
@@ -146,7 +179,7 @@ export class If extends Component<{
     return chain
   }
 
-  private readonly applyBinding = (property: IComponentProperty): MaybePromise<void> => {
+  private applyBinding(property: IComponentProperty): MaybePromise<void> {
     if (this.isDestroyed) {
       return
     }
@@ -155,25 +188,25 @@ export class If extends Component<{
 
     this.context.state.changed.on(targetFQPropertyName, this.handleStateChanged)
 
-    return this.context.binder.bind(targetFQPropertyName, property.binding, this.scopedParent?.fqName ?? "")
+    return this.context.binder.bind(targetFQPropertyName, property, this.scopedParent?.fqName ?? "")
   }
 
-  private readonly removeBinding = (property: IComponentProperty): void => {
+  private removeBinding(property: IComponentProperty): void {
     const targetFQPropertyName = this.context.components.getTargetFQPropertyName(this, property.name)
 
     this.context.state.changed.off(targetFQPropertyName, this.handleStateChanged)
 
-    this.context.binder.unbind(targetFQPropertyName)
+    this.context.binder.unbind(targetFQPropertyName, this.scopedParent?.fqName ?? "")
   }
 
-  private readonly refreshBinding = (property: IComponentProperty): MaybePromise<void> => {
+  private refreshBinding(property: IComponentProperty): MaybePromise<void> {
     if (this.isDestroyed) {
       return
     }
 
     return this.context.binder.rebind(
       this.context.components.getTargetFQPropertyName(this, property.name),
-      property.binding,
+      property,
       this.scopedParent?.fqName ?? "",
     )
   }
@@ -182,10 +215,10 @@ export class If extends Component<{
     this.context.scheduler.scheduleCompute(this.renderJob)
   }
 
-  private readonly renderJob = (): Promise<void> => this.enqueue(this.flip)
+  private readonly renderJob = (): MaybePromise<void> => this.enqueue(() => this.flip())
 
-  private readonly flip = async (): Promise<void> => {
-    if (this.isDestroyed) {
+  private async flip(): Promise<void> {
+    if (this.isDestroyed || !this.isBuilt) {
       return
     }
 

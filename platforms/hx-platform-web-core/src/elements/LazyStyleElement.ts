@@ -26,4 +26,14 @@ export class LazyStyleElement implements StyleSheetElement {
 
     this.element.textContent = value
   }
+
+  public insertRules(rules: readonly string[], index: number): void {
+    this.element ??= this.materialize()
+
+    this.element.insertRules(rules, index)
+  }
+
+  public deleteRule(index: number): void {
+    this.element?.deleteRule(index)
+  }
 }

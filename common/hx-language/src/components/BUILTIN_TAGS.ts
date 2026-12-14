@@ -16,4 +16,5 @@ export const BUILTIN_TAGS: ReadonlySet<string> = new Set([
   "Case",
   "Default",
   "List",
+  "Item",
 ])

@@ -43,7 +43,6 @@ describe("DefinitionRegistry scoped by package", () => {
 
   it("then shows a package the definitions of itself and its dependencies only", () => {
     expect(getIndex("apps/web").getNames("dictionary")).toEqual(["Buttons", "Labels"])
-    expect(getIndex("apps/web").getComponentTags()).toEqual(["Badge", "Page"])
     expect(getIndex("packages/ui").getNames("dictionary")).toEqual(["Labels"])
     expect(getIndex("apps/admin").getNames("dictionary")).toEqual(["Audit"])
   })

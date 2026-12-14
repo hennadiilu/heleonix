@@ -27,6 +27,8 @@ class FakeElement extends PlatformComponent {
 
   public static destroyed: string[] = []
 
+  public static received: [string, unknown][] = []
+
   public readonly slots: FakeElement[] = []
 
   public readonly classes = new Set<string>()
@@ -74,7 +76,9 @@ class FakeElement extends PlatformComponent {
     super.destroy()
   }
 
-  public override setProperty(): void {}
+  public override setProperty(property: string, value: unknown): void {
+    FakeElement.received.push([`${this.usage.name ?? "?"}:${property}`, value])
+  }
 
   public override setContent(): void {}
 }
@@ -94,17 +98,13 @@ class RecordingEffect implements IStyleEffect {
     this.roots.forEach((root) => root.classes.delete(id))
   }
 
-  public setAttribute(): void {}
+  public setGate(): void {}
 
-  public removeAttribute(): void {}
+  public pulseGate(): void {}
 
   public setVariable(): void {}
 
   public removeVariable(): void {}
-
-  public setProperty(): void {}
-
-  public removeProperty(): void {}
 }
 
 class TestScheduler implements IScheduler {
@@ -232,7 +232,7 @@ function literal(value: unknown): IBindingExpression {
 }
 
 function property(name: string, binding: IBindingExpression): IComponentProperty {
-  return { name, binding }
+  return { name, ...binding }
 }
 
 function item(name: string, tag = "item"): IComponentUsage {
@@ -279,6 +279,7 @@ describe("If", () => {
     gate = undefined
     FakeElement.built = []
     FakeElement.destroyed = []
+    FakeElement.received = []
   })
 
   describe("given only a subject", () => {
@@ -514,7 +515,7 @@ describe("If", () => {
       styles.set("TestApplication", {
         name: "TestApplication",
         dimension: {},
-        rules: { "": { color: "red" }, [scoped]: { color: "blue" } },
+        rules: ["", ["color", "red"], scoped, ["color", "blue"]],
       })
     })
 
@@ -551,5 +552,54 @@ describe("If", () => {
 
       app.stop()
     })
+  })
+
+  describe("given a child reading a property its enclosing usage sets", () => {
+    beforeEach(() => {
+      templates.set("Greeting", {
+        tag: "Greeting",
+        dimension: {},
+        children: [
+          createIf(
+            [property("value", state("isShown"))],
+            [{ tag: "item", name: "label", properties: [property("text", state("variant"))] }],
+          ),
+        ],
+      })
+    })
+
+    for (const [kind, binding] of [
+      ["a literal", literal("flashy")],
+      ["a state", state("variant")],
+    ] as const) {
+      it(`then reads ${kind} value again once shown a second time`, async () => {
+        setRoot([
+          {
+            tag: "Greeting",
+            name: "greeting",
+            properties: [property("variant", binding), property("isShown", state("isShown"))],
+          },
+        ])
+
+        const app = await start()
+
+        app.write("variant", "flashy")
+        app.write("isShown", true)
+        await settle()
+
+        app.write("isShown", false)
+        await settle()
+
+        app.write("isShown", true)
+        await settle()
+
+        expect(FakeElement.received).toEqual([
+          ["label:text", "flashy"],
+          ["label:text", "flashy"],
+        ])
+
+        app.stop()
+      })
+    }
   })
 })

@@ -22,4 +22,12 @@ export class DocumentStyleElement<TNode> implements StyleSheetElement {
 
     this.document.setText(this.node, value ?? "")
   }
+
+  public insertRules(rules: readonly string[], index: number): void {
+    this.document.insertRules(this.node, rules, index)
+  }
+
+  public deleteRule(index: number): void {
+    this.document.deleteRule(this.node, index)
+  }
 }

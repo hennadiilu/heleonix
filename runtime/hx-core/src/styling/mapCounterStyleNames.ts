@@ -14,10 +14,15 @@ export function mapCounterStyleNames(
   properties: ReadonlySet<string>,
   ids: ReadonlyMap<string, string>,
 ): IStyleDeclarations {
-  const mapped: IStyleDeclarations = {}
+  if (ids.size === 0) {
+    return [...declarations]
+  }
 
-  for (const [property, value] of Object.entries(declarations)) {
-    mapped[property] = ids.size > 0 ? mapValue(value, properties.has(property), ids) : value
+  const mapped: IStyleDeclarations = new Array<string>(declarations.length)
+
+  for (let i = 0; i < declarations.length; i += 2) {
+    mapped[i] = declarations[i]
+    mapped[i + 1] = mapValue(declarations[i + 1], properties.has(declarations[i]), ids)
   }
 
   return mapped

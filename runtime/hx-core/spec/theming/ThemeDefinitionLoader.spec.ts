@@ -127,7 +127,7 @@ describe("ThemeDefinitionLoader", () => {
         createTheme(
           "Ocean",
           {},
-          { fontFaces: { "font-family: inter": { "font-family": '"Inter"', src: "url(/inter.woff2)" } } },
+          { fontFaces: { "font-family: inter": ["font-family", '"Inter"', "src", "url(/inter.woff2)"] } },
         ),
         createTheme(
           "Ocean",
@@ -135,16 +135,16 @@ describe("ThemeDefinitionLoader", () => {
           {
             dimension: { customer: "a" },
             fontFaces: {
-              "font-family: inter": { "font-display": "swap" },
-              "font-family: brand": { "font-family": "Brand", src: "url(/brand.woff2)" },
+              "font-family: inter": ["font-display", "swap"],
+              "font-family: brand": ["font-family", "Brand", "src", "url(/brand.woff2)"],
             },
           },
         ),
       ])
 
       expect((await createLoader([source]).loadTheme("Ocean"))?.fontFaces).toEqual({
-        "font-family: inter": { "font-family": '"Inter"', src: "url(/inter.woff2)", "font-display": "swap" },
-        "font-family: brand": { "font-family": "Brand", src: "url(/brand.woff2)" },
+        "font-family: inter": ["font-family", '"Inter"', "src", "url(/inter.woff2)", "font-display", "swap"],
+        "font-family: brand": ["font-family", "Brand", "src", "url(/brand.woff2)"],
       })
     })
   })

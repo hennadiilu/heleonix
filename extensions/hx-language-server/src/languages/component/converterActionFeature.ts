@@ -1,11 +1,11 @@
 import { pathToFileURL } from "node:url"
-import { ACTION_ATTRIBUTE, CONVERTER_PIPE, parseSoleExpression } from "@heleonix/hx-language"
-import type { IMemberType, IConverterActionInfo } from "@heleonix/hx-analyzer"
+import { CONVERTER_PIPE, parseSoleExpression } from "@heleonix/hx-language"
+import type { IComponentInfo, IMemberType, IConverterActionInfo } from "@heleonix/hx-analyzer"
 import type { IXmlScan } from "@heleonix/hx-compiler-core"
 import { CompletionItem, CompletionItemKind, Hover, Location, MarkupKind, Range, TextEdit } from "vscode-languageserver"
 import { TextDocument } from "vscode-languageserver-textdocument"
+import { findMember } from "./componentInfoLookup"
 
-const EXECUTE_TAG = "Execute"
 const IDENT = /[A-Za-z0-9_$]/
 
 type Context = { kind: "converter" } | { kind: "action" } | { kind: "converter-arg"; converter: string }
@@ -16,8 +16,9 @@ export function completeConverterAction(
   scan: IXmlScan,
   converters: readonly IConverterActionInfo[],
   actions: readonly IConverterActionInfo[],
+  registry: Map<string, IComponentInfo>,
 ): CompletionItem[] | undefined {
-  const found = findContextAt(doc.getText(), offset, scan)
+  const found = findContextAt(doc.getText(), offset, scan, registry)
 
   if (!found) {
     return undefined
@@ -46,8 +47,9 @@ export function hoverConverterAction(
   scan: IXmlScan,
   converters: readonly IConverterActionInfo[],
   actions: readonly IConverterActionInfo[],
+  registry: Map<string, IComponentInfo>,
 ): Hover | null {
-  const info = findConverterActionAt(doc, offset, scan, converters, actions)
+  const info = findConverterActionAt(doc, offset, scan, converters, actions, registry)
 
   if (!info) {
     return null
@@ -69,8 +71,9 @@ export function findConverterActionDefinition(
   scan: IXmlScan,
   converters: readonly IConverterActionInfo[],
   actions: readonly IConverterActionInfo[],
+  registry: Map<string, IComponentInfo>,
 ): Location | null {
-  const info = findConverterActionAt(doc, offset, scan, converters, actions)
+  const info = findConverterActionAt(doc, offset, scan, converters, actions, registry)
 
   if (!info?.entry.file || info.entry.line === undefined || info.entry.character === undefined) {
     return null
@@ -87,8 +90,9 @@ function findConverterActionAt(
   scan: IXmlScan,
   converters: readonly IConverterActionInfo[],
   actions: readonly IConverterActionInfo[],
+  registry: Map<string, IComponentInfo>,
 ): { entry: IConverterActionInfo; pool: "converter" | "action" } | undefined {
-  const found = findContextAt(doc.getText(), offset, scan)
+  const found = findContextAt(doc.getText(), offset, scan, registry)
 
   if (!found || found.context.kind === "converter-arg") {
     return undefined
@@ -125,8 +129,13 @@ function formatParamKind(param: IMemberType): string {
   return param.kind === "enum" ? (param.enumValues ?? []).map((value) => `'${value}'`).join(" | ") : param.kind
 }
 
-function findContextAt(text: string, offset: number, scan: IXmlScan): { context: Context } | undefined {
-  const region = findRegionAt(text, offset, scan)
+function findContextAt(
+  text: string,
+  offset: number,
+  scan: IXmlScan,
+  registry: Map<string, IComponentInfo>,
+): { context: Context } | undefined {
+  const region = findRegionAt(text, offset, scan, registry)
 
   if (!region) {
     return undefined
@@ -158,6 +167,7 @@ function findRegionAt(
   text: string,
   offset: number,
   scan: IXmlScan,
+  registry: Map<string, IComponentInfo>,
 ): { text: string; start: number; isActionValue: boolean } | undefined {
   for (const tag of scan.tags) {
     if (tag.closing) {
@@ -169,10 +179,10 @@ function findRegionAt(
         continue
       }
 
-      const isActionValue = tag.name === EXECUTE_TAG && attr.name === ACTION_ATTRIBUTE
+      const isActionValue = findMember(registry, tag.name, attr.name)?.role === "actionName"
 
       // Converter chains live in braced expressions; the one static value with
-      // completions of its own is the quoted action name.
+      // completions of its own is the quoted name of an action.
       if (attr.kind !== "expression" && !(isActionValue && attr.kind === "literal")) {
         continue
       }

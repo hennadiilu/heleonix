@@ -1,12 +1,17 @@
 import { parseDocComment } from "@heleonix/hx-language"
 import type { IDocs } from "@heleonix/hx-language"
+import { formatTypeFact } from "@heleonix/hx-analyzer"
 import type { IComponentInfo, IMemberType } from "@heleonix/hx-analyzer"
 
 export function indexByName(components: readonly IComponentInfo[]): Map<string, IComponentInfo> {
   return new Map(components.map((info) => [info.name, info]))
 }
 
-export function findMember(index: Map<string, IComponentInfo>, tag: string, member: string): IMemberType | undefined {
+export function findMember(
+  index: ReadonlyMap<string, IComponentInfo>,
+  tag: string,
+  member: string,
+): IMemberType | undefined {
   return index.get(tag)?.members.find((entry) => entry.name === member)
 }
 
@@ -25,5 +30,5 @@ export function getMemberSummary(member: IMemberType | undefined): string | unde
 }
 
 export function formatMemberType(member: IMemberType): string {
-  return member.kind === "enum" ? (member.enumValues ?? []).map((value) => `'${value}'`).join(" | ") : member.kind
+  return formatTypeFact(member)
 }

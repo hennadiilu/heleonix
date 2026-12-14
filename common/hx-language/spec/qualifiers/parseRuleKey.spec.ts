@@ -90,7 +90,7 @@ describe("stringifyRuleKey (round-trip)", () => {
     "If(isNot:{'danger'},value:{variant})",
     "Style(for:head)",
     "Style(for:head.menu.item)",
-    "Style(for:Component)",
+    "Style(for:*)",
     "Media(query:print)",
     "Media(query:(max-width:{$Breakpoints.mobile}))",
     "Media(query:(400px <= width <= 700px),print)",

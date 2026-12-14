@@ -1,7 +1,8 @@
-import { isLiteralSource, parseBindingExpression, stringifyQualifierUsage } from "@heleonix/hx-language"
-import type { IBindingExpression, IQualifierUsage, PropertyRef } from "@heleonix/hx-language"
+import { isLiteralSource, parseBindingExpression } from "@heleonix/hx-language"
+import type { BindingSource, IBindingExpression, IQualifierUsage } from "@heleonix/hx-language"
 import { StyleQualifier } from "./StyleQualifier"
 import type { IBindingScope } from "./IBindingScope"
+import { createGateId } from "./createGateId"
 import type { IDisposable } from "../../common/IDisposable"
 import type { MaybePromise } from "../../common/MaybePromise"
 import { thenMaybe } from "../../common/thenMaybe"
@@ -12,19 +13,22 @@ import type { StyleCondition } from "../StyleCondition"
 const TRUTHY: IBindingExpression = { type: "literal", value: "true" }
 
 export class IfQualifier extends StyleQualifier<{
-  /** The condition subject: a property of the styled component, `{prop}` or `{ctrl.path:prop}`. */
-  value: PropertyRef
+  /**
+   * The condition subject: a binding source - `{prop}`, `{ctrl.path:prop}`, `{@Dict.key}`, `{#Config.path}`,
+   * `{$Theme.token}` - or literal text. Alone it applies while the subject is truthy.
+   */
+  value: BindingSource
 
   /** Applies while the subject equals this operand; a boolean operand tests truthiness (`{false}` negates). */
-  is?: string | number | boolean
+  is?: BindingSource
 
   /** Applies while the subject differs from this operand; a boolean operand tests truthiness. */
-  isNot?: string | number | boolean
+  isNot?: BindingSource
 }> {
   public static readonly hxName = "If"
 
   public override build(usage: IQualifierUsage): StyleCondition {
-    return { gate: this.computeGate(usage) }
+    return { gate: createGateId(usage) }
   }
 
   public override async attach(
@@ -32,7 +36,7 @@ export class IfQualifier extends StyleQualifier<{
     scope: IBindingScope,
     effect: IStyleEffect,
   ): Promise<IDisposable> {
-    const attribute = `data-hx-${this.computeGate(usage)}`
+    const gate = createGateId(usage)
     const subject = this.parseSource(usage.args["value"] ?? "")
     const negated = usage.args["is"] === undefined && usage.args["isNot"] !== undefined
     const comparand = usage.args["is"] ?? usage.args["isNot"]
@@ -47,14 +51,8 @@ export class IfQualifier extends StyleQualifier<{
       const run = ++latest
 
       return thenMaybe(this.holds(scope, subject, operand, negated), (holds) => {
-        if (disposed || run !== latest) {
-          return
-        }
-
-        if (holds) {
-          effect.setAttribute(attribute, "")
-        } else {
-          effect.removeAttribute(attribute)
+        if (!disposed && run === latest) {
+          effect.setGate(gate, holds)
         }
       })
     }
@@ -72,18 +70,6 @@ export class IfQualifier extends StyleQualifier<{
         unsubscribes.forEach((unsubscribe) => unsubscribe())
       },
     }
-  }
-
-  private computeGate(usage: IQualifierUsage): string {
-    let hash = 2166136261
-    const content = stringifyQualifierUsage(usage)
-
-    for (let i = 0; i < content.length; i++) {
-      hash ^= content.charCodeAt(i)
-      hash = Math.imul(hash, 16777619)
-    }
-
-    return (hash >>> 0).toString(36)
   }
 
   // Braces mark a binding source - a property, `{'member'}`, `{@Dict.key}`,

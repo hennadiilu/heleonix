@@ -4,21 +4,26 @@ import { SessionService } from "./SessionService"
 interface SignInParams {
   /** Name to sign in with (input). */
   readonly user: string
-  /** Receives the signed-in user (in-out - must bind a writable state path). */
-  signedIn: string
+  /** Set while the sign-in runs. */
+  signingIn: boolean
+  /** Receives the signed-in user and every name signed in with so far. */
+  session: { user: string; names: string[] }
 }
 
 /** Signs a user in through the session service. */
 export class SignInAction extends Action<SignInParams> {
   public static readonly hxName = "SignIn"
 
-  public Execute(params: SignInParams): Promise<void> {
-    const session = this.context.services.get(SessionService)
+  public async execute(params: SignInParams): Promise<void> {
+    const sessions = this.context.services.get(SessionService)
 
-    session.setUser(params.user)
+    params.signingIn = true
 
-    params.signedIn = session.getUser()
+    await sessions.signIn(params.user || "guest")
 
-    return Promise.resolve()
+    params.session ??= { user: "", names: [] }
+    params.session.user = sessions.getUser()
+    params.session.names.push(params.session.user)
+    params.signingIn = false
   }
 }

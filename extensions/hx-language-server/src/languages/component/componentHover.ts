@@ -10,23 +10,28 @@ import { IXmlAttribute, IXmlScan } from "@heleonix/hx-compiler-core"
 import type { IComponentInfo } from "@heleonix/hx-analyzer"
 import { Hover, Position } from "vscode-languageserver"
 import { TextDocument } from "vscode-languageserver-textdocument"
-import { DefinitionIndex } from "../../index/DefinitionIndex"
+import type { ILanguageContext } from "../ILanguageContext"
 import { createMarkdownHover } from "../../lsp/createMarkdownHover"
 import { renderDocs } from "../../lsp/renderDocs"
 import { indexByName, getComponentDocs, findMember, getMemberSummary, formatMemberType } from "./componentInfoLookup"
 import { extractHeadSegment } from "../../references/extractHeadSegment"
 import { splitComponentPrefix } from "../../references/splitComponentPrefix"
 import { hoverEntryReference } from "../../references/hoverEntryReference"
+import { findStateScopeKey } from "./findStateScopeKey"
+import { hoverStatePath } from "./hoverStatePath"
+import { resolveControlTags } from "./resolveControlTags"
 
 export function hoverComponent(
   doc: TextDocument,
   position: Position,
-  index: DefinitionIndex,
   scan: IXmlScan,
-  components: readonly IComponentInfo[],
+  context: ILanguageContext,
 ): Hover | null {
   const offset = doc.offsetAt(position)
-  const registry = indexByName(components)
+  const index = context.index
+  const registry = indexByName(context.components)
+  const typePath = (statePath: string): ReturnType<ILanguageContext["typeStatePath"]> =>
+    context.typeStatePath(findStateScopeKey(doc, scan, offset), statePath)
 
   for (const tag of scan.tags) {
     if (offset >= tag.nameStart && offset <= tag.nameEnd) {
@@ -44,7 +49,7 @@ export function hoverComponent(
 
       if (attr.name && attr.name !== NAME_ATTRIBUTE && offset >= attr.nameStart && offset <= attr.nameEnd) {
         // The `Component` keyword itself carries no docs; only its value does.
-        return isOverride ? null : hoverAttribute(doc, tag.name, attr, index, registry)
+        return isOverride ? null : hoverAttribute(doc, tag.name, attr, context, registry)
       }
 
       if (
@@ -57,11 +62,22 @@ export function hoverComponent(
         const end = attr.valueEnd ?? attr.valueStart
 
         if (isOverride) {
-          return hoverOverrideValue(doc, attr.kind === "expression", attr.value, attr.valueStart, end, index)
+          return hoverOverrideValue(doc, attr.kind === "expression", attr.value, attr.valueStart, end, index, registry)
         }
 
-        // Quoted text is a static string - it points at nothing to describe.
-        return attr.kind === "expression" ? hoverEntryReference(doc, attr.value, attr.valueStart, end, index) : null
+        if (attr.kind === "expression") {
+          return (
+            hoverEntryReference(doc, attr.value, attr.valueStart, end, index) ??
+            hoverStatePath(doc, offset, attr.value, attr.valueStart, true, typePath)
+          )
+        }
+
+        // Quoted text is a static string, unless its contract declares it a path of the template's state.
+        const role = findMember(registry, tag.name, attr.name)?.role
+
+        return role === "statePath" || role === "stateTarget" || role === "statePattern"
+          ? hoverStatePath(doc, offset, attr.value, attr.valueStart, false, typePath)
+          : null
       }
     }
   }
@@ -71,13 +87,13 @@ export function hoverComponent(
       const expression = parseSoleExpression(text.value)
 
       return expression
-        ? hoverEntryReference(
+        ? (hoverEntryReference(
             doc,
             expression.text.trim(),
             text.start + expression.start,
             text.start + expression.end,
             index,
-          )
+          ) ?? hoverStatePath(doc, offset, expression.text, text.start + expression.start, true, typePath))
         : null
     }
   }
@@ -89,8 +105,8 @@ function hoverAttribute(
   doc: TextDocument,
   tagName: string,
   attr: IXmlAttribute,
-  index: DefinitionIndex,
-  registry: Map<string, IComponentInfo>,
+  context: ILanguageContext,
+  registry: ReadonlyMap<string, IComponentInfo>,
 ): Hover | null {
   const { prefix, path } = splitComponentPrefix(attr.name)
   const head = extractHeadSegment(path)
@@ -101,7 +117,7 @@ function hoverAttribute(
 
   const segments = prefix ? prefix.split(COMPONENT_NAME_SEGMENT_SEPARATOR).filter(Boolean) : []
 
-  for (const target of index.resolveControlChain([tagName], segments)) {
+  for (const target of resolveControlTags(context.controls, [tagName], segments)) {
     const member = findMember(registry, target, path) ?? findMember(registry, target, head)
 
     if (member) {
@@ -121,7 +137,8 @@ function hoverOverrideValue(
   raw: string,
   start: number,
   end: number,
-  index: DefinitionIndex,
+  index: ILanguageContext["index"],
+  registry: ReadonlyMap<string, IComponentInfo>,
 ): Hover | null {
   const value = raw.trim()
 
@@ -131,7 +148,7 @@ function hoverOverrideValue(
 
   // Quoted text names the replacement component directly.
   if (!isExpression) {
-    return hoverComponentName(doc, value, start, end, index)
+    return hoverComponentName(doc, value, start, end, registry)
   }
 
   if (!isBindingExpression(value)) {
@@ -144,7 +161,7 @@ function hoverOverrideValue(
     return hoverEntryReference(doc, raw, start, end, index)
   }
 
-  return hoverComponentName(doc, expression.value, start, end, index)
+  return hoverComponentName(doc, expression.value, start, end, registry)
 }
 
 function hoverComponentName(
@@ -152,9 +169,9 @@ function hoverComponentName(
   name: string,
   start: number,
   end: number,
-  index: DefinitionIndex,
+  registry: ReadonlyMap<string, IComponentInfo>,
 ): Hover | null {
-  const docs = index.getComponentDocs(name)
+  const docs = getComponentDocs(registry.get(name))
 
   return docs ? createMarkdownHover(doc, start, end, renderDocs(`<${name}>`, docs)) : null
 }

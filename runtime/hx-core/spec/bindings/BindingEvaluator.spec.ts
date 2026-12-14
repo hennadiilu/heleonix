@@ -11,12 +11,20 @@ import { joinFQPropertyName } from "@heleonix/hx-language"
 import type { IBindingExpression } from "@heleonix/hx-language"
 
 class FakeConfigDefinitionLoader {
+  public findLoadedDefinition(): undefined {
+    return undefined
+  }
+
   public loadDefinition(name: string): Promise<{ entries: Record<string, string> }> {
     return Promise.resolve({ entries: { size: `cfg:${name}.size` } })
   }
 }
 
 class FakeDictionaryDefinitionLoader {
+  public findLoadedDefinition(): undefined {
+    return undefined
+  }
+
   public loadDefinition(name: string): Promise<{ entries: Record<string, string> }> {
     return Promise.resolve({ entries: { hello: `${name}: hi {name}`, user: "hi {user.name}" } })
   }
@@ -147,6 +155,18 @@ describe("BindingEvaluator", () => {
     })
   })
 
+  describe("given a dictionary loaded for the dimension", () => {
+    it("then interpolates an entry at once when its expressions resolve at once", () => {
+      const loaded = { entries: { hello: "hi {name}!" } }
+      const evaluator = new BindingEvaluator(new ConverterProvider(new Map(), () => ({}) as IConverterContext), [
+        new LiteralBindingValueSource(),
+        new DictionaryBindingValueSource({ findLoadedDefinition: () => loaded } as never),
+      ])
+
+      expect(evaluator.resolve({ type: "dictionary", value: "Greet.hello" }, { name: "ann" })).toBe("hi ann!")
+    })
+  })
+
   describe("resolve with values", () => {
     it("then reads the source and converter arguments from the given values", async () => {
       const binding: IBindingExpression = { type: "state", value: "name", converters: ["Suffix(text: extra)"] }
@@ -187,6 +207,26 @@ describe("BindingEvaluator", () => {
       const binding: IBindingExpression = { type: "dictionary", value: "D.k", converters: ["Suffix(text: '!')"] }
 
       expect(await createEvaluator().collectParameters(binding, "app")).toEqual([])
+    })
+  })
+
+  describe("collectPaths", () => {
+    it("then shares the paths of a binding reading state and literals alone across scopes", async () => {
+      const evaluator = createEvaluator()
+      const binding: IBindingExpression = { type: "state", value: "name", converters: ["Suffix(text: extra)"] }
+      const first = await evaluator.collectPaths(binding, "a")
+
+      expect(first).toEqual(["name", "extra"])
+      expect(await evaluator.collectPaths(binding, "b")).toBe(first)
+    })
+
+    it("then collects the paths of a binding reading a dictionary in each scope anew", async () => {
+      const evaluator = createEvaluator()
+      const binding: IBindingExpression = { type: "dictionary", value: "Greet.hello" }
+      const first = await evaluator.collectPaths(binding, "a")
+
+      expect(first).toEqual(["name"])
+      expect(await evaluator.collectPaths(binding, "b")).not.toBe(first)
     })
   })
 })

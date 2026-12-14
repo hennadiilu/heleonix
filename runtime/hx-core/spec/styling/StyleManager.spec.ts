@@ -9,6 +9,7 @@ import { parseRuleKey, stringifyRuleKey } from "@heleonix/hx-language"
 import type { IStyleDefinition } from "@heleonix/hx-language"
 import {
   FakeDefinitionLoader,
+  FakeEffect,
   FakeState,
   FakeTheme,
   asComponent,
@@ -20,31 +21,9 @@ import type { FakeComponent } from "./styleManagerFakes"
 
 const SCOPE_KEY = stringifyRuleKey([{ name: "Style", args: { for: "body" } }])
 
-class FakeEffect implements IStyleEffect {
-  public readonly classesSet: string[] = []
-  public readonly classesRemoved: string[] = []
-  public readonly attrs = new Set<string>()
-  public setAttribute(name: string): void {
-    this.attrs.add(name)
-  }
-  public removeAttribute(name: string): void {
-    this.attrs.delete(name)
-  }
-  public setVariable(): void {}
-  public removeVariable(): void {}
-  public addClass(id: string): void {
-    this.classesSet.push(id)
-  }
-  public removeClass(id: string): void {
-    this.classesRemoved.push(id)
-  }
-  public setProperty(): void {}
-  public removeProperty(): void {}
-}
-
 class FakeStyleDriver implements IStyleDriver {
   public readonly rules: IStyleRule[] = []
-  public readonly composedDecls: Record<string, string>[] = []
+  public readonly composedDecls: string[][] = []
   public readonly environments: string[] = []
   public readonly keyframes: string[] = []
   public readonly removed: string[] = []
@@ -52,7 +31,7 @@ class FakeStyleDriver implements IStyleDriver {
 
   public insertRule(rule: IStyleRule): void {
     this.rules.push(rule)
-    this.composedDecls.push({ ...rule.declarations })
+    this.composedDecls.push([...rule.declarations])
 
     for (const condition of rule.conditions) {
       if ("environment" in condition) {
@@ -80,27 +59,17 @@ class FakeStyleDriver implements IStyleDriver {
 
 function createDefinitions(): Record<string, IStyleDefinition> {
   return {
-    Button: { name: "Button", dimension: {}, rules: { "": { color: "red" } } },
-    Applied: {
-      name: "Applied",
-      dimension: {},
-      rules: { "": { color: "red" } },
-      applies: { "": ["Typography.Heading"] },
-    },
-    Scoped: { name: "Scoped", dimension: {}, rules: { [SCOPE_KEY]: { color: "red" } } },
-    Layered: {
-      name: "Layered",
-      dimension: {},
-      rules: {},
-      applies: { "": ["Typography.Heading", "Colors.Danger"] },
-    },
-    Unresolved: { name: "Unresolved", dimension: {}, rules: {}, applies: { "": ["Typography.Missing"] } },
+    Button: { name: "Button", dimension: {}, rules: ["", ["color", "red"]] },
+    Applied: { name: "Applied", dimension: {}, rules: ["", ["color", "red"]], applies: { "": ["Typography.Heading"] } },
+    Scoped: { name: "Scoped", dimension: {}, rules: [SCOPE_KEY, ["color", "red"]] },
+    Layered: { name: "Layered", dimension: {}, rules: [], applies: { "": ["Typography.Heading", "Colors.Danger"] } },
+    Unresolved: { name: "Unresolved", dimension: {}, rules: [], applies: { "": ["Typography.Missing"] } },
     Animated: {
       name: "Animated",
       dimension: {},
-      rules: {},
+      rules: [],
       applies: { "": ["Colors.Danger"] },
-      keyframes: { pulse: { "50%": { transform: "scale(1.1)" } } },
+      keyframes: { pulse: { "50%": ["transform", "scale(1.1)"] } },
     },
   }
 }
@@ -151,10 +120,7 @@ function createConditionalStyle(
   const key = stringifyRuleKey([{ name: "If", args }])
   const condition = new IfQualifier().build(parseRuleKey(key)[0]) as { gate: string }
 
-  return {
-    definition: { name: tag, dimension: {}, rules: { [key]: { color: "red" } } },
-    gate: `data-hx-${condition.gate}`,
-  }
+  return { definition: { name: tag, dimension: {}, rules: [key, ["color", "red"]] }, gate: condition.gate }
 }
 
 describe("StyleManager", () => {
@@ -163,7 +129,7 @@ describe("StyleManager", () => {
 
     await manager.apply(createComponent("Button"))
 
-    expect(driver.rules.map((rule) => rule.declarations)).toEqual([{ color: "red" }])
+    expect(driver.rules.map((rule) => rule.declarations)).toEqual([["color", "red"]])
     expect(driver.effect.classesSet).toEqual([driver.rules[0].id])
   })
 
@@ -202,7 +168,7 @@ describe("StyleManager", () => {
 
       await manager.apply(createComponent("Applied"))
 
-      expect(driver.composedDecls).toEqual([{ "font-size": "2rem", color: "red" }])
+      expect(driver.composedDecls).toEqual([["font-size", "2rem", "color", "red"]])
     })
 
     it("then re-expands against the current theme when re-applied (brand overlay switch)", async () => {
@@ -210,12 +176,12 @@ describe("StyleManager", () => {
       const component = createComponent("Applied")
 
       await manager.apply(component)
-      expect(driver.composedDecls.at(-1)).toEqual({ "font-size": "2rem", color: "red" })
+      expect(driver.composedDecls.at(-1)).toEqual(["font-size", "2rem", "color", "red"])
 
       theme.tokens = { Typography: { Heading: { "font-size": "3rem", color: "blue" } } }
       await manager.apply(component)
 
-      expect(driver.composedDecls.at(-1)).toEqual({ "font-size": "3rem", color: "red" })
+      expect(driver.composedDecls.at(-1)).toEqual(["font-size", "3rem", "color", "red"])
     })
 
     it("then lets a later group override an earlier one", async () => {
@@ -223,7 +189,7 @@ describe("StyleManager", () => {
 
       await manager.apply(createComponent("Layered"))
 
-      expect(driver.composedDecls).toEqual([{ "font-size": "2rem", color: "red", background: "pink" }])
+      expect(driver.composedDecls).toEqual([["font-size", "2rem", "color", "red", "background", "pink"]])
     })
 
     it("then contributes nothing for a path that resolves to no group", async () => {
@@ -231,7 +197,7 @@ describe("StyleManager", () => {
 
       await manager.apply(createComponent("Unresolved"))
 
-      expect(driver.composedDecls).toEqual([{}])
+      expect(driver.composedDecls).toEqual([[]])
     })
 
     it("then keeps local keyframes while expanding", async () => {
@@ -239,13 +205,13 @@ describe("StyleManager", () => {
 
       await manager.apply(createComponent("Animated"))
 
-      expect(driver.composedDecls).toEqual([{ color: "red", background: "pink" }])
+      expect(driver.composedDecls).toEqual([["color", "red", "background", "pink"]])
       expect(driver.keyframes).toEqual([jasmine.stringMatching(/^hx-[0-9a-z]+$/)])
     })
   })
 
   describe("apply again (a dimension switch restyles each updated component)", () => {
-    it("then re-styles the component", async () => {
+    it("then re-styles the component, its unchanged rule never leaving the sheet", async () => {
       const { manager, driver } = createSubject()
       const component = createComponent("Button")
 
@@ -254,7 +220,26 @@ describe("StyleManager", () => {
 
       await manager.apply(component)
 
-      expect(driver.rules.length).toBe(2)
+      expect(driver.rules.length).toBe(1)
+      expect(driver.removed).toEqual([])
+      expect(driver.effect.classesSet).toEqual([driver.rules[0].id, driver.rules[0].id])
+    })
+
+    it("then keeps a style resolving to the one applied on a refresh, re-resolving what changes with the dimension", async () => {
+      const entries = { "Labels.gap": "4px" }
+      const { manager, driver, loader } = createSubject([createEntrySource("dictionary", entries)])
+      const component = createComponent("Gapped")
+
+      loader.set("Gapped", { name: "Gapped", dimension: {}, rules: ["", ["gap", "{@Labels.gap}", "color", "red"]] })
+      await manager.apply(component)
+
+      entries["Labels.gap"] = "8px"
+      await manager.refresh(component)
+
+      expect(driver.rules.length).toBe(1)
+      expect(driver.effect.classesSet.length).toBe(1)
+      expect(driver.effect.current.size).toBe(1)
+      expect([...driver.effect.current.values()]).toEqual(["8px"])
     })
 
     it("then removes a style the new dimension no longer defines", async () => {
@@ -276,10 +261,10 @@ describe("StyleManager", () => {
       await manager.apply(component)
       expect(driver.rules).toEqual([])
 
-      loader.set("Plain", { name: "Plain", dimension: {}, rules: { "": { color: "blue" } } })
+      loader.set("Plain", { name: "Plain", dimension: {}, rules: ["", ["color", "blue"]] })
       await manager.apply(component)
 
-      expect(driver.rules.map((rule) => rule.declarations)).toEqual([{ color: "blue" }])
+      expect(driver.rules.map((rule) => rule.declarations)).toEqual([["color", "blue"]])
     })
 
     it("then keeps the newer dimension's style when the superseded one finishes loading later", async () => {
@@ -291,16 +276,19 @@ describe("StyleManager", () => {
 
       spyOn(loader, "loadDefinition").and.returnValues(
         new Promise<IStyleDefinition | undefined>((resolve) => (settleSuperseded = resolve)),
-        Promise.resolve({ name: "Button", dimension: {}, rules: { "": { color: "blue" } } }),
+        Promise.resolve<IStyleDefinition>({ name: "Button", dimension: {}, rules: ["", ["color", "blue"]] }),
       )
 
       const superseded = manager.apply(component)
 
       await manager.apply(component)
-      settleSuperseded({ name: "Button", dimension: {}, rules: { "": { color: "green" } } })
+      settleSuperseded({ name: "Button", dimension: {}, rules: ["", ["color", "green"]] })
       await superseded
 
-      expect(driver.rules.map((rule) => rule.declarations)).toEqual([{ color: "red" }, { color: "blue" }])
+      expect(driver.rules.map((rule) => rule.declarations)).toEqual([
+        ["color", "red"],
+        ["color", "blue"],
+      ])
     })
   })
 
@@ -330,7 +318,7 @@ describe("StyleManager", () => {
       const child = createComponentTree("Child", "body", parent)
       await manager.apply(asComponent(child))
 
-      expect(driver.rules.map((rule) => rule.declarations)).toEqual([{ color: "red" }])
+      expect(driver.rules.map((rule) => rule.declarations)).toEqual([["color", "red"]])
     })
 
     it("then does not re-style an unscoped ancestor when a descendant is built", async () => {
@@ -358,7 +346,7 @@ describe("StyleManager", () => {
       state.values["Card:variant"] = "primary"
       await manager.applyDefinition(createComponent("Card"), definition)
 
-      expect(driver.effect.attrs.has(gate)).toBeTrue()
+      expect(driver.effect.gates.has(gate)).toBeTrue()
     })
 
     it("then compares against a config entry", async () => {
@@ -368,7 +356,7 @@ describe("StyleManager", () => {
       state.values["Card:density"] = "compact"
       await manager.applyDefinition(createComponent("Card"), definition)
 
-      expect(driver.effect.attrs.has(gate)).toBeTrue()
+      expect(driver.effect.gates.has(gate)).toBeTrue()
     })
 
     it("then compares against a theme token", async () => {
@@ -378,7 +366,7 @@ describe("StyleManager", () => {
       state.values["Card:size"] = "md"
       await manager.applyDefinition(createComponent("Card"), definition)
 
-      expect(driver.effect.attrs.has(gate)).toBeTrue()
+      expect(driver.effect.gates.has(gate)).toBeTrue()
     })
 
     it("then re-evaluates when a property a dictionary entry interpolates changes", async () => {
@@ -390,12 +378,12 @@ describe("StyleManager", () => {
       state.values["Card:variant"] = "primary"
       state.values["Card:selected"] = "danger"
       await manager.applyDefinition(createComponent("Card"), definition)
-      expect(driver.effect.attrs.has(gate)).toBeFalse()
+      expect(driver.effect.gates.has(gate)).toBeFalse()
 
       state.setValue("Card:selected", "primary")
       await new Promise((r) => setTimeout(r, 0))
 
-      expect(driver.effect.attrs.has(gate)).toBeTrue()
+      expect(driver.effect.gates.has(gate)).toBeTrue()
     })
 
     it("then re-resolves a dimension-scoped operand when restyled", async () => {
@@ -406,12 +394,12 @@ describe("StyleManager", () => {
       loader.set("Card", definition)
       state.values["Card:size"] = "lg"
       await manager.apply(component)
-      expect(driver.effect.attrs.has(gate)).toBeFalse()
+      expect(driver.effect.gates.has(gate)).toBeFalse()
 
       theme.tokens = { Sizes: { default: "lg" } }
       await manager.apply(component)
 
-      expect(driver.effect.attrs.has(gate)).toBeTrue()
+      expect(driver.effect.gates.has(gate)).toBeTrue()
     })
 
     it("then drops the subscriptions of an attach that settles after the component was removed", async () => {
@@ -431,7 +419,7 @@ describe("StyleManager", () => {
       return {
         name: "Card",
         dimension: {},
-        rules: { [stringifyRuleKey([{ name: "Media", args: { query } }])]: { color: "red" } },
+        rules: [stringifyRuleKey([{ name: "Media", args: { query } }]), ["color", "red"]],
       }
     }
 
@@ -539,7 +527,7 @@ describe("StyleManager", () => {
       return {
         name: "Card",
         dimension: {},
-        rules: { [stringifyRuleKey([{ name: "Media", args: { query } }])]: { color: "red" } },
+        rules: [stringifyRuleKey([{ name: "Media", args: { query } }]), ["color", "red"]],
       }
     }
 

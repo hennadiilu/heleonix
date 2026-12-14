@@ -1,6 +1,7 @@
 import { IfQualifier } from "../../../src/styling/qualifiers/IfQualifier"
-import type { IBindingScope, IStyleEffect } from "@heleonix/hx-core"
+import type { IBindingScope } from "@heleonix/hx-core"
 import type { IBindingExpression, IQualifierUsage } from "@heleonix/hx-language"
+import { FakeEffect } from "../styleManagerFakes"
 
 class FakeScope implements IBindingScope {
   public readonly subscribed: IBindingExpression[] = []
@@ -43,6 +44,10 @@ class FakeScope implements IBindingScope {
       )
   }
 
+  public listen(): () => void {
+    return () => {}
+  }
+
   public change(prop: string, value: unknown): void {
     this.state[prop] = value
 
@@ -54,22 +59,6 @@ class FakeScope implements IBindingScope {
   public countSubscribers(prop: string): number {
     return (this.handlers.get(prop) ?? []).length
   }
-}
-
-class FakeEffect implements IStyleEffect {
-  public readonly attrs = new Map<string, string>()
-  public setAttribute(name: string, value: string): void {
-    this.attrs.set(name, value)
-  }
-  public removeAttribute(name: string): void {
-    this.attrs.delete(name)
-  }
-  public setVariable(): void {}
-  public removeVariable(): void {}
-  public addClass(): void {}
-  public removeClass(): void {}
-  public setProperty(): void {}
-  public removeProperty(): void {}
 }
 
 function createDeferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
@@ -89,8 +78,8 @@ function createUsage(args: Record<string, string>): IQualifierUsage {
   return { name: "If", args }
 }
 
-function gateAttr(u: IQualifierUsage): string {
-  return `data-hx-${(qualifier.build(u) as { gate: string }).gate}`
+function findGate(u: IQualifierUsage): string {
+  return (qualifier.build(u) as { gate: string }).gate
 }
 
 async function evaluateGate(args: Record<string, string>, scope: FakeScope): Promise<boolean> {
@@ -99,7 +88,7 @@ async function evaluateGate(args: Record<string, string>, scope: FakeScope): Pro
 
   await qualifier.attach(u, scope, effect)
 
-  return effect.attrs.has(gateAttr(u))
+  return effect.gates.has(findGate(u))
 }
 
 describe("IfQualifier", () => {
@@ -114,14 +103,14 @@ describe("IfQualifier", () => {
       const effect = new FakeEffect()
 
       await qualifier.attach(u, scope, effect)
-      expect(effect.attrs.has(gateAttr(u))).toBeFalse()
+      expect(effect.gates.has(findGate(u))).toBeFalse()
 
       scope.change("isSaving", true)
-      expect(effect.attrs.has(gateAttr(u))).toBeTrue()
+      expect(effect.gates.has(findGate(u))).toBeTrue()
     })
 
     it("then gives differently-argued usages different gates", () => {
-      expect(gateAttr(createUsage({ value: "{a}" }))).not.toBe(gateAttr(createUsage({ value: "{b}" })))
+      expect(findGate(createUsage({ value: "{a}" }))).not.toBe(findGate(createUsage({ value: "{b}" })))
     })
 
     it("then dispose unsubscribes so later changes are ignored", async () => {
@@ -142,13 +131,13 @@ describe("IfQualifier", () => {
       const effect = new FakeEffect()
 
       await qualifier.attach(u, scope, effect)
-      expect(effect.attrs.has(gateAttr(u))).toBeTrue()
+      expect(effect.gates.has(findGate(u))).toBeTrue()
 
       scope.change("selected", "danger")
-      expect(effect.attrs.has(gateAttr(u))).toBeFalse()
+      expect(effect.gates.has(findGate(u))).toBeFalse()
 
       scope.change("variant", "danger")
-      expect(effect.attrs.has(gateAttr(u))).toBeTrue()
+      expect(effect.gates.has(findGate(u))).toBeTrue()
     })
 
     it("then compares against a string literal member", async () => {
@@ -208,10 +197,10 @@ describe("IfQualifier", () => {
       const effect = new FakeEffect()
 
       await qualifier.attach(u, scope, effect)
-      expect(effect.attrs.has(gateAttr(u))).toBeTrue()
+      expect(effect.gates.has(findGate(u))).toBeTrue()
 
       scope.change("expected", false)
-      expect(effect.attrs.has(gateAttr(u))).toBeFalse()
+      expect(effect.gates.has(findGate(u))).toBeFalse()
     })
 
     it("then a non-boolean operand still compares strictly, so 0 is not false", async () => {
@@ -271,7 +260,7 @@ describe("IfQualifier", () => {
       await flush()
       pending[0].resolve("a")
       await attaching
-      expect(effect.attrs.has(gateAttr(u))).toBeTrue()
+      expect(effect.gates.has(findGate(u))).toBeTrue()
 
       scope.change("label", "b")
       scope.change("label", "c")
@@ -282,7 +271,7 @@ describe("IfQualifier", () => {
       pending[1].resolve("x")
       await flush()
 
-      expect(effect.attrs.has(gateAttr(u))).toBeTrue()
+      expect(effect.gates.has(findGate(u))).toBeTrue()
     })
 
     it("then writes nothing for an evaluation that settles after dispose", async () => {
@@ -305,7 +294,7 @@ describe("IfQualifier", () => {
       await flush()
       pending[0].resolve("x")
       const disposable = await attaching
-      expect(effect.attrs.has(gateAttr(u))).toBeFalse()
+      expect(effect.gates.has(findGate(u))).toBeFalse()
 
       scope.change("label", "b")
       await flush()
@@ -313,7 +302,7 @@ describe("IfQualifier", () => {
       pending[1].resolve("b")
       await flush()
 
-      expect(effect.attrs.has(gateAttr(u))).toBeFalse()
+      expect(effect.gates.has(findGate(u))).toBeFalse()
     })
   })
 })

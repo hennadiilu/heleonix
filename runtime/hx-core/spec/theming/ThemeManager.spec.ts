@@ -16,9 +16,9 @@ const loaded: IThemeDefinition = {
   name: "",
   dimension: {},
   tokens: { Palette: { Blue: { t60: "#0f62fe" } }, Colors: { primary: "{$Palette.Blue.t60}", label: "'{$Text.x}'" } },
-  keyframes: { pulse: { "50%": { transform: "scale(1.1)" } } },
-  fontFaces: { "font-family: inter": { "font-family": '"Inter"', src: "url(/inter.woff2)" } },
-  counterStyles: { thumbs: { system: "cyclic", symbols: "{$Symbols.thumb}" } },
+  keyframes: { pulse: { "50%": ["transform", "scale(1.1)"] } },
+  fontFaces: { "font-family: inter": ["font-family", '"Inter"', "src", "url(/inter.woff2)"] },
+  counterStyles: { thumbs: ["system", "cyclic", "symbols", "{$Symbols.thumb}"] },
 }
 
 class FakeThemeProvider {
@@ -70,12 +70,14 @@ describe("ThemeManager", () => {
         [createThemeVariableId("Colors.primary")]: `{${createThemeVariableId("Palette.Blue.t60")}}`,
         [createThemeVariableId("Colors.label")]: "'{$Text.x}'",
       },
-      fontFaces: { "font-family: inter": { "font-family": '"Inter"', src: "url(/inter.woff2)" } },
+      fontFaces: { "font-family: inter": ["font-family", '"Inter"', "src", "url(/inter.woff2)"] },
       counterStyles: {
-        [createCounterStyleIds(loaded.counterStyles).get("thumbs")!]: {
-          system: "cyclic",
-          symbols: `{${createThemeVariableId("Symbols.thumb")}}`,
-        },
+        [createCounterStyleIds(loaded.counterStyles).get("thumbs")!]: [
+          "system",
+          "cyclic",
+          "symbols",
+          `{${createThemeVariableId("Symbols.thumb")}}`,
+        ],
       },
     })
   })
@@ -83,8 +85,8 @@ describe("ThemeManager", () => {
   it("then publishes each counter style under its id, referring to another one by its id", async () => {
     const driver = new FakeThemeDriver()
     const counterStyles = {
-      base: { system: "cyclic", symbols: '"*"' },
-      thumbs: { system: "extends base", fallback: "base", "speak-as": "base", suffix: '" base "' },
+      base: ["system", "cyclic", "symbols", '"*"'],
+      thumbs: ["system", "extends base", "fallback", "base", "speak-as", "base", "suffix", '" base "'],
     }
     const ids = createCounterStyleIds(counterStyles)
     const base = ids.get("base")!
@@ -97,8 +99,8 @@ describe("ThemeManager", () => {
     await manager.apply()
 
     expect(driver.theme?.counterStyles).toEqual({
-      [base]: { system: "cyclic", symbols: '"*"' },
-      [ids.get("thumbs")!]: { system: `extends ${base}`, fallback: base, "speak-as": base, suffix: '" base "' },
+      [base]: ["system", "cyclic", "symbols", '"*"'],
+      [ids.get("thumbs")!]: ["system", `extends ${base}`, "fallback", base, "speak-as", base, "suffix", '" base "'],
     })
   })
 

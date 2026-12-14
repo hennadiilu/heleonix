@@ -2,12 +2,12 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import {
-  PackageMetaBuilder,
-  PackageValidation,
+  PackageAnalysis,
   buildLevelOf,
   createConfigReport,
   isSkipped,
   createPackageTypeHosts,
+  locateFinding,
   parseAssetFileName,
   resolveBuildSettings,
   type IAssetFile,
@@ -15,6 +15,11 @@ import {
 
 const BASES = `export abstract class Converter<TValue = unknown, TReturn = unknown, TParams = object> {
   abstract format(value: TValue, params: TParams): Promise<TReturn>
+}
+export abstract class Component<TProps = object, TEvents = object, TParts = undefined> {
+  declare protected readonly __props?: TProps
+  declare protected readonly __events?: TEvents
+  declare protected readonly __parts?: TParts
 }
 `
 
@@ -44,6 +49,13 @@ function createPackage(): string {
      export class TruncateConverter extends Converter<string, string, { length: number }> {
        static readonly hxName = "Truncate"
        async format(value: string) { return value }
+     }`,
+  )
+  write(
+    "src/Shelf.ts",
+    `import { Component } from "./bases"
+     export class Shelf extends Component<{ size: number }, object, { Row: { label: string } }> {
+       static readonly hxName = "Shelf"
      }`,
   )
   write(
@@ -175,43 +187,74 @@ describe("createConfigReport", () => {
   })
 })
 
-describe("PackageValidation", () => {
+describe("PackageAnalysis, reporting", () => {
   const root = createPackage()
 
   afterAll(() => {
     fs.rmSync(root, { recursive: true, force: true })
   })
 
-  it("then reports findings at their configured build levels", async () => {
+  it("then reports findings at their configured build levels, where they are written", async () => {
     const settings = resolveBuildSettings(root)
-    const validation = new PackageValidation(createPackageTypeHosts(root, settings), [], settings)
-    const reports = await validation.collectReports(collectSources(root, settings))
+    const analysis = new PackageAnalysis(root, createPackageTypeHosts(root, settings), [], settings)
+
+    await analysis.analyze(collectSources(root, settings))
+
+    const reports = analysis.collectReports()
+    const badge = path.join(root, "src", "Badge.hxm")
+    const source = fs.readFileSync(badge, "utf8")
+    const at = source.indexOf("@Labels.missing")
+    const line = source.slice(0, at).split("\n").length
 
     expect(reports.map((report) => [report.level, report.code])).toEqual([["warning", "HX_ANALYZER_0002"]])
-    expect(reports[0].text).toContain(`${path.join(root, "src", "Badge.hxm")}:`)
+    expect(reports[0].text).toContain(`${badge}:${line}:${at - source.lastIndexOf("\n", at - 1)}`)
   })
 
   it("then forgets a source once it is gone", async () => {
     const settings = resolveBuildSettings(root)
-    const validation = new PackageValidation([], [], { ...settings, failOnWarnings: true })
+    const analysis = new PackageAnalysis(root, [], [], { ...settings, failOnWarnings: true })
     const sources = collectSources(root, settings)
 
-    expect((await validation.collectReports(sources)).map((report) => report.level)).toEqual(["error"])
-    expect(await validation.collectReports(sources.filter((asset) => asset.name !== "Badge"))).toEqual([])
+    await analysis.analyze(sources)
+    expect(analysis.collectReports().map((report) => report.level)).toEqual(["error"])
+
+    await analysis.analyze(sources.filter((asset) => asset.name !== "Badge"))
+    expect(analysis.collectReports()).toEqual([])
   })
 })
 
-describe("PackageMetaBuilder", () => {
+describe("locateFinding", () => {
+  it("then places a finding where the analyzer says it starts, counting from 1", () => {
+    expect(locateFinding({ file: "/src/Chart.ts", subject: "draw", line: 2, character: 4 })).toBe("/src/Chart.ts:3:5")
+  })
+
+  it("then places a finding without a position at its subject's first appearance", () => {
+    const root = createPackage()
+    const file = path.join(root, "src", "Badge.hxm")
+
+    expect(locateFinding({ file, subject: "tone" })).toBe(`${file}:2:10`)
+    fs.rmSync(root, { recursive: true, force: true })
+  })
+})
+
+describe("PackageAnalysis, building the manifest", () => {
   const root = createPackage()
 
   afterAll(() => {
     fs.rmSync(root, { recursive: true, force: true })
   })
 
-  it("then describes the package's sources and its own classes, leaving out excluded ones", async () => {
+  async function buildManifest(): Promise<ReturnType<PackageAnalysis["buildManifest"]>> {
     const settings = resolveBuildSettings(root)
-    const builder = new PackageMetaBuilder(root, createPackageTypeHosts(root, settings))
-    const { meta, failures } = await builder.build(collectSources(root, settings))
+    const analysis = new PackageAnalysis(root, createPackageTypeHosts(root, settings), [], settings)
+
+    await analysis.analyze(collectSources(root, settings))
+
+    return analysis.buildManifest()
+  }
+
+  it("then describes the package's sources and its own classes, leaving out excluded ones", async () => {
+    const { meta, failures } = await buildManifest()
 
     expect(failures).toEqual([])
     expect(meta.package).toBe("@acme/web")
@@ -226,5 +269,16 @@ describe("PackageMetaBuilder", () => {
 
     expect(badge?.props?.map((member) => [member.name, member.enumValues])).toEqual([["tone", ["calm", "loud"]]])
     expect(badge?.controls).toContain("label")
+  })
+
+  it("then lists what every template builds, typed, one without a header included, and what classes declare", async () => {
+    const { meta } = await buildManifest()
+    const entries = new Map(meta.components?.map((entry) => [entry.name, entry]))
+
+    expect(entries.get("Badge")?.parts).toEqual([{ tag: "Label", name: "label", props: [] }])
+    expect(entries.get("Label")).toEqual({ name: "Label", dimension: {}, parts: [] })
+    expect(entries.get("Shelf")?.parts).toEqual([
+      { tag: "Row", props: [jasmine.objectContaining({ name: "label", kind: "string" })] },
+    ])
   })
 })

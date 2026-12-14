@@ -8,7 +8,15 @@ import { ThemeManager } from "../../src/theming/ThemeManager"
 import { ConverterProvider } from "../../src/converters/ConverterProvider"
 import { DimensionManager } from "../../src/dimensions/DimensionManager"
 import { DefinitionSource, ThemeDefinitionLoader } from "@heleonix/hx-core"
-import type { Component, IState, IStyleDriver, ITheme, StyleDefinitionLoader } from "@heleonix/hx-core"
+import type {
+  Component,
+  IState,
+  IStyleDriver,
+  IStyleEffect,
+  IStyleVariable,
+  ITheme,
+  StyleDefinitionLoader,
+} from "@heleonix/hx-core"
 import type { IStyleDefinition, IThemeDefinition } from "@heleonix/hx-language"
 
 const components = new Map<string, Component>()
@@ -27,18 +35,27 @@ export function getComponent(fqName: string): Component {
 export interface FakeComponent {
   fqName: string
   definition: { tag: string }
-  usage: { name?: string }
+  usage: { tag: string; name?: string }
   children: FakeComponent[]
   parent?: FakeComponent
+  scopedParent?: FakeComponent
 }
 
-export function createComponentTree(tag: string, name?: string, parent?: FakeComponent): FakeComponent {
+// A component standing in the template of `scope` - by default its parent's,
+// as a component built straight in it.
+export function createComponentTree(
+  tag: string,
+  name?: string,
+  parent?: FakeComponent,
+  scope: FakeComponent | undefined = parent,
+): FakeComponent {
   const component: FakeComponent = {
     fqName: parent ? `${parent.fqName}.${tag}` : (name ?? tag),
     definition: { tag },
-    usage: { name },
+    usage: { tag, name },
     children: [],
     parent,
+    scopedParent: scope,
   }
 
   parent?.children.push(component)
@@ -65,7 +82,31 @@ export class FakeState {
     },
   }
 
+  public readonly emitted = {
+    on: (key: string, handler: (key: string, payload: object) => void): void => {
+      this.listeners.set(key, [...(this.listeners.get(key) ?? []), handler])
+    },
+    off: (key: string, handler: (key: string, payload: object) => void): void => {
+      this.listeners.set(
+        key,
+        (this.listeners.get(key) ?? []).filter((h) => h !== handler),
+      )
+    },
+  }
+
   private readonly handlers = new Map<string, ((key: string) => void)[]>()
+
+  private readonly listeners = new Map<string, ((key: string, payload: object) => void)[]>()
+
+  public raise(name: string): void {
+    for (const listener of [...(this.listeners.get(name) ?? [])]) {
+      listener(name, {})
+    }
+  }
+
+  public countListeners(name: string): number {
+    return (this.listeners.get(name) ?? []).length
+  }
 
   public getValue(name: string): unknown {
     return this.values[name]
@@ -99,6 +140,10 @@ export class FakeDefinitionLoader {
 
   public loadDefinition(tag: string): Promise<IStyleDefinition | undefined> {
     return Promise.resolve(this.byTag[tag])
+  }
+
+  public findLoadedDefinition(): undefined {
+    return undefined
   }
 
   public set(tag: string, definition: IStyleDefinition | undefined): void {
@@ -186,4 +231,41 @@ export function createStyleManager(parts: ManagerParts): StyleManager {
     ]),
     parts.qualifiers ?? new QualifierProvider(new Map()),
   )
+}
+
+export class FakeEffect implements IStyleEffect {
+  public readonly classesSet: string[] = []
+  public readonly classesRemoved: string[] = []
+  public readonly gates = new Set<string>()
+  public readonly pulses: string[] = []
+  public readonly variables: [string, string][] = []
+  public readonly variablesRemoved: string[] = []
+  public readonly current = new Map<string, string>()
+  public readonly received: IStyleVariable[] = []
+
+  public setGate(gate: string, isOpen: boolean): void {
+    if (isOpen) {
+      this.gates.add(gate)
+    } else {
+      this.gates.delete(gate)
+    }
+  }
+  public pulseGate(gate: string): void {
+    this.pulses.push(gate)
+  }
+  public setVariable(variable: IStyleVariable, value: string): void {
+    this.received.push(variable)
+    this.variables.push([variable.id, value])
+    this.current.set(variable.id, value)
+  }
+  public removeVariable(variable: IStyleVariable): void {
+    this.variablesRemoved.push(variable.id)
+    this.current.delete(variable.id)
+  }
+  public addClass(id: string): void {
+    this.classesSet.push(id)
+  }
+  public removeClass(id: string): void {
+    this.classesRemoved.push(id)
+  }
 }

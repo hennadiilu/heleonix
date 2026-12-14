@@ -75,7 +75,7 @@ class SubmitAction extends Action {
     this.session = this.context.services.get(SessionService)
   }
 
-  public Execute(): Promise<void> {
+  public execute(): Promise<void> {
     return Promise.resolve()
   }
 }

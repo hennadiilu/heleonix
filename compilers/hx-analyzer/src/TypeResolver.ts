@@ -1,23 +1,51 @@
 import path from "node:path"
 import ts from "typescript"
-import { HX_NAME_PROPERTY, type IQualifierArg, type QualifierRefKind } from "@heleonix/hx-language"
+import { HX_NAME_PROPERTY, type IComponentPartMetaEntry, type ITypeFact, type MemberRole } from "@heleonix/hx-language"
 import type { IDiscoveredClass } from "./IDiscoveredClass"
 import type { IDiscoveredComponent } from "./IDiscoveredComponent"
 import type { IDiscoveredQualifier } from "./IDiscoveredQualifier"
 import type { IMemberType, MemberKind } from "./IMemberType"
 import type { IResolvedType } from "./IResolvedType"
 import type { ITypeProgramHost } from "./ITypeProgramHost"
+import type { ITypeRequest } from "./ITypeRequest"
+import type { ITypeResolution } from "./ITypeResolution"
+
+// How deep an object type's members are resolved; deeper ones stay opaque.
+const MAX_FACT_DEPTH = 4
+
+// TypeScript's own declarations of the platform - `Date`, `Map`, DOM types.
+const LIBRARY_FILE = /[\\/]typescript[\\/]lib[\\/]lib\.[^\\/]*\.d\.ts$/
+
+// The file name prefix of the modules requested types are written into.
+const MODULE_PREFIX = "__hxtype_"
 
 const QUALIFIER_BASE = "StyleQualifier"
 const COMPONENT_BASE = "Component"
 
-export interface ITypeRequest {
-  id: string
+// A qualifier extending it applies its rules for a pulse each time something happens.
+const PULSE_QUALIFIER_BASE = "PulseQualifier"
 
-  dir: string
+// A component extending it builds its children each time it handles something.
+const HANDLER_BASE = "Handler"
 
-  typeText: string
-}
+// A component extending it acts once, when it is built.
+const STATEMENT_BASE = "Statement"
+
+// The marker types a member's text is declared with, by what it stands for.
+const ROLE_TYPES: ReadonlyMap<string, MemberRole> = new Map([
+  ["StatePath", "statePath"],
+  ["StateTarget", "stateTarget"],
+  ["EventPath", "eventPath"],
+  ["EventName", "eventName"],
+  ["StatePattern", "statePattern"],
+  ["EventPattern", "eventPattern"],
+  ["ActionName", "actionName"],
+  ["BindingSource", "bindingSource"],
+  ["HandledValue", "handledValue"],
+])
+
+// A handler writes what it handles, of a type the path it handles gives; every other role is text.
+const VALUE_ROLES: ReadonlySet<MemberRole> = new Set(["handledValue"])
 
 const ALIAS = "__HxType"
 
@@ -27,6 +55,20 @@ interface IProject {
   // Reused as the `oldProgram` of the next creation so TypeScript reuses the
   // unchanged structure (lib, unedited project files) instead of rebuilding it.
   oldProgram?: ts.Program
+
+  // The module each requested type is written into, by path: kept while its
+  // text is unchanged, so an unchanged request leaves the program as it was.
+  modules: Map<string, IModule>
+}
+
+interface IModule {
+  readonly request: ITypeRequest
+
+  readonly path: string
+
+  readonly text: string
+
+  file?: ts.SourceFile
 }
 
 interface IScan {
@@ -37,77 +79,107 @@ interface IScan {
   readonly components: IDiscoveredComponent[]
 }
 
+interface IBuilt {
+  readonly program: ts.Program
+
+  readonly modules: readonly IModule[]
+
+  // Its files are read by a project built earlier, or none can declare a class.
+  readonly covered: boolean
+}
+
 export class TypeResolver {
   private readonly projects: IProject[]
 
   private readonly discoverable: (fileName: string) => boolean
 
-  // Style qualifiers found by the most recent `discover()` scan (collected in
-  // the same pass as converters/actions; read via `getQualifiers()`).
-  private lastQualifiers: IDiscoveredQualifier[] = []
+  // The projects' files as of the last resolution: while each is the same, so
+  // are the classes they declare and the types written against them.
+  private sources: readonly ts.SourceFile[] = []
 
-  // Programmatic components found by the most recent `discover()` scan.
-  private lastComponents: IDiscoveredComponent[] = []
+  private scan: IScan = { classes: [], qualifiers: [], components: [] }
+
+  private readonly types = new Map<string, IResolvedType>()
 
   /**
-   * @param discoverable The source files whose classes `discover()` reports (every project file by default) - a
-   * project may span more than its caller can see, e.g. a root `tsconfig` mapping every package's sources.
+   * @param discoverable The source files whose classes are reported (every project file by default) - a project may
+   * span more than its caller can see, e.g. a root `tsconfig` mapping every package's sources.
    */
   public constructor(
     programHosts: readonly ITypeProgramHost[],
     discoverable: (fileName: string) => boolean = () => true,
   ) {
-    this.projects = programHosts.map((programHost) => ({ programHost }))
+    this.projects = programHosts.map((programHost) => ({ programHost, modules: new Map() }))
     this.discoverable = discoverable
   }
 
-  public getQualifiers(): IDiscoveredQualifier[] {
-    return this.lastQualifiers
-  }
-
-  public getComponents(): IDiscoveredComponent[] {
-    return this.lastComponents
-  }
-
-  public resolve(requests: readonly ITypeRequest[]): Map<string, IResolvedType> {
-    const result = new Map<string, IResolvedType>()
-    const byProject = new Map<IProject, ITypeRequest[]>()
+  /**
+   * The classes the projects declare and each requested type, one program per project: a project is built when it
+   * owns a request or has files no earlier project read. While the projects' files stay the same, the classes are
+   * not scanned again and a type already resolved is not resolved again.
+   */
+  public resolve(requests: readonly ITypeRequest[] = []): ITypeResolution {
+    const owned = new Map<IProject, ITypeRequest[]>()
 
     for (const request of requests) {
       const project = this.findOwner(request.dir)
 
       if (project) {
-        byProject.set(project, [...(byProject.get(project) ?? []), request])
+        owned.set(project, [...(owned.get(project) ?? []), request])
       }
     }
 
-    for (const [project, owned] of byProject) {
-      for (const [id, type] of resolveIn(project, owned)) {
-        result.set(id, type)
-      }
-    }
-
-    return result
-  }
-
-  // Projects are scanned outermost first. One whose files an earlier program
-  // already read (a package inside a root `tsconfig` spanning the monorepo), or
-  // none of whose files is discoverable, is not built at all - it stays for
-  // typing the files in its directory.
-  public discover(): IDiscoveredClass[] {
-    const scan: IScan = { classes: [], qualifiers: [], components: [] }
-    const scanned = new Set<string>()
+    const built: IBuilt[] = []
+    const read = new Set<string>()
+    const sources: ts.SourceFile[] = []
 
     for (const project of this.projects) {
       const { rootFiles, options, host } = project.programHost
+      const covered =
+        rootFiles.length > 0 && rootFiles.every((file) => read.has(normalize(file)) || !this.discoverable(file))
+      const own = owned.get(project) ?? []
 
-      if (rootFiles.length > 0 && rootFiles.every((file) => scanned.has(normalize(file)) || !this.discoverable(file))) {
+      if (covered && own.length === 0) {
         continue
       }
 
-      const program = ts.createProgram([...rootFiles], options, host, project.oldProgram)
+      const modules = writeModules(project, own)
+      const program = ts.createProgram(
+        [...rootFiles, ...modules.map((module) => module.path)],
+        options,
+        overlay(host, project.modules),
+        project.oldProgram,
+      )
 
       project.oldProgram = program
+
+      for (const source of program.getSourceFiles()) {
+        if (!project.modules.has(normalize(source.fileName))) {
+          read.add(normalize(source.fileName))
+          sources.push(source)
+        }
+      }
+
+      built.push({ program, modules, covered })
+    }
+
+    if (sources.length !== this.sources.length || sources.some((source, index) => source !== this.sources[index])) {
+      this.sources = sources
+      this.scan = this.scanPrograms(built)
+      this.types.clear()
+    }
+
+    return { ...this.scan, types: this.resolveModules(built) }
+  }
+
+  private scanPrograms(built: readonly IBuilt[]): IScan {
+    const scan: IScan = { classes: [], qualifiers: [], components: [] }
+    const scanned = new Set<string>()
+
+    for (const { program, covered } of built) {
+      if (covered) {
+        continue
+      }
 
       const checker = program.getTypeChecker()
 
@@ -123,6 +195,7 @@ export class TypeResolver {
         if (
           !source.isDeclarationFile &&
           !source.fileName.includes("node_modules") &&
+          !source.fileName.includes(MODULE_PREFIX) &&
           this.discoverable(source.fileName)
         ) {
           scanSource(source, checker, scan)
@@ -130,10 +203,32 @@ export class TypeResolver {
       }
     }
 
-    this.lastQualifiers = scan.qualifiers
-    this.lastComponents = scan.components
+    return scan
+  }
 
-    return scan.classes
+  private resolveModules(built: readonly IBuilt[]): Map<string, IResolvedType> {
+    const result = new Map<string, IResolvedType>()
+
+    for (const { program, modules } of built) {
+      let checker: ts.TypeChecker | undefined
+
+      for (const module of modules) {
+        const key = `${normalize(module.request.dir)}|${module.request.typeText}`
+        let type = this.types.get(key)
+
+        if (!type) {
+          const source = program.getSourceFile(module.path)
+
+          checker ??= program.getTypeChecker()
+          type = source ? resolveAlias(source, checker) : { resolved: false, members: [] }
+          this.types.set(key, type)
+        }
+
+        result.set(module.request.id, type)
+      }
+    }
+
+    return result
   }
 
   // A request belongs to the project with the deepest directory containing it,
@@ -160,39 +255,40 @@ export class TypeResolver {
   }
 }
 
-function resolveIn(project: IProject, requests: readonly ITypeRequest[]): Map<string, IResolvedType> {
-  const result = new Map<string, IResolvedType>()
+// Each request is written into a module beside the file it comes from, so its
+// `import("./…")` resolves as it would there; the module's name follows from the
+// request, so the same request keeps its module.
+function writeModules(project: IProject, requests: readonly ITypeRequest[]): IModule[] {
+  const modules = new Map<string, IModule>()
 
-  // Real paths keep their case so `import("./…")` module resolution works; the
-  // overlay Map is keyed case-insensitively so the host's lookups match.
-  const virtual = new Map<string, string>()
-  const rootNames: string[] = []
-  const idByPath = new Map<string, string>()
+  for (const request of requests) {
+    const base = `${MODULE_PREFIX}${hashText(request.id)}`
+    let modulePath = path.join(request.dir, `${base}.ts`)
 
-  requests.forEach((request, index) => {
-    const realPath = path.join(request.dir, `__hxtype_${index}.ts`)
+    for (let suffix = 1; modules.has(normalize(modulePath)); suffix++) {
+      modulePath = path.join(request.dir, `${base}_${suffix}.ts`)
+    }
 
-    virtual.set(normalize(realPath), `export type ${ALIAS} = (${request.typeText})\n`)
-    rootNames.push(realPath)
-    idByPath.set(realPath, request.id)
-  })
+    const key = normalize(modulePath)
+    const text = `export type ${ALIAS} = (${request.typeText})\n`
+    const known = project.modules.get(key)
 
-  const { rootFiles, options, host } = project.programHost
-  // The project's own files are included so ambient/global types and bare
-  // workspace type references resolve, alongside the virtual header modules.
-  const program = ts.createProgram([...rootFiles, ...rootNames], options, overlay(host, virtual), project.oldProgram)
-
-  project.oldProgram = program
-
-  const checker = program.getTypeChecker()
-
-  for (const [realPath, id] of idByPath) {
-    const source = program.getSourceFile(realPath)
-
-    result.set(id, source ? resolveAlias(source, checker) : { resolved: false, members: [] })
+    modules.set(key, known?.text === text ? { ...known, request } : { request, path: modulePath, text })
   }
 
-  return result
+  project.modules = modules
+
+  return [...modules.values()]
+}
+
+function hashText(text: string): string {
+  let hash = 0x811c9dc5
+
+  for (let index = 0; index < text.length; index++) {
+    hash = Math.imul(hash ^ text.charCodeAt(index), 0x01000193)
+  }
+
+  return (hash >>> 0).toString(36)
 }
 
 function scanSource(source: ts.SourceFile, checker: ts.TypeChecker, scan: IScan): void {
@@ -228,7 +324,8 @@ function scanSource(source: ts.SourceFile, checker: ts.TypeChecker, scan: IScan)
         file: source.fileName,
         line: at.line,
         character: at.character,
-        args: argType ? resolveQualifierArgs(argType, checker, node) : [],
+        args: argType ? resolveMembers(argType, checker, node) : [],
+        pulse: matched.lineage.includes(PULSE_QUALIFIER_BASE),
       }
 
       if (docs) {
@@ -241,9 +338,10 @@ function scanSource(source: ts.SourceFile, checker: ts.TypeChecker, scan: IScan)
     }
 
     if (matched.base === COMPONENT_BASE) {
-      // A programmatic component's contract is its two type arguments; its
-      // tag is the name it declares, like every other framework element.
+      // A programmatic component's contract is its type arguments; its tag is
+      // the name it declares, like every other framework element.
       const args = matched.args
+      const functionProps: IDiscoveredComponent["functionProps"] = []
       const component: IDiscoveredComponent = {
         className,
         name: hxName ?? className,
@@ -251,8 +349,14 @@ function scanSource(source: ts.SourceFile, checker: ts.TypeChecker, scan: IScan)
         file: source.fileName,
         line: at.line,
         character: at.character,
-        props: args[0] ? resolveMembers(args[0], checker, node) : [],
+        props: args[0]
+          ? resolveMembers(args[0], checker, node, (path, member) => functionProps.push(locateMember(path, member)))
+          : [],
+        functionProps,
+        open: args[0] ? hasStringIndex(args[0], checker) : false,
         events: args[1] ? resolveMembers(args[1], checker, node) : [],
+        handler: matched.lineage.includes(HANDLER_BASE),
+        statement: matched.lineage.includes(STATEMENT_BASE),
       }
 
       // Component docs keep the doc-comment form `*.hxm` headers have, tags
@@ -263,12 +367,24 @@ function scanSource(source: ts.SourceFile, checker: ts.TypeChecker, scan: IScan)
         component.docs = comment
       }
 
+      const typeParameters = node.typeParameters?.map((parameter) => parameter.name.text) ?? []
+
+      if (typeParameters.length > 0) {
+        component.typeParameters = typeParameters
+      }
+
+      const parts = args[2] ? readParts(args[2], checker, node) : undefined
+
+      if (parts) {
+        component.parts = parts
+      }
+
       scan.components.push(component)
 
       continue
     }
 
-    const [method, paramIndex] = matched.base === "Converter" ? (["format", 1] as const) : (["Execute", 0] as const)
+    const [method, paramIndex] = matched.base === "Converter" ? (["format", 1] as const) : (["execute", 0] as const)
 
     const discovered: IDiscoveredClass = {
       className,
@@ -283,6 +399,19 @@ function scanSource(source: ts.SourceFile, checker: ts.TypeChecker, scan: IScan)
 
     if (docs) {
       discovered.docs = docs
+    }
+
+    if (matched.base === "Converter") {
+      const value = matched.args[0] ? resolveTypeFact(matched.args[0], checker, node, []).fact : undefined
+      const result = matched.args[1] ? resolveTypeFact(matched.args[1], checker, node, []).fact : undefined
+
+      if (value && !isUnknownFact(value)) {
+        discovered.value = value
+      }
+
+      if (result && !isUnknownFact(result)) {
+        discovered.result = result
+      }
     }
 
     scan.classes.push(discovered)
@@ -310,6 +439,36 @@ function readHxName(node: ts.ClassDeclaration): string | undefined {
   return undefined
 }
 
+// A part contract type left out (`undefined`) leaves the parts unknown; an
+// object type names each part's tag and what it is given.
+function readParts(type: ts.Type, checker: ts.TypeChecker, node: ts.Node): IComponentPartMetaEntry[] | undefined {
+  if (type.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Never)) {
+    return undefined
+  }
+
+  return checker.getPropertiesOfType(type).map((symbol) => {
+    const part: IComponentPartMetaEntry = { tag: symbol.getName() }
+    const props = resolveMembers(checker.getTypeOfSymbolAtLocation(symbol, node), checker, node)
+
+    part.props = props
+
+    return part
+  })
+}
+
+// Where TypeScript declares a member: at its name.
+function locateMember(
+  path: string,
+  symbol: ts.Symbol,
+): { path: string; name: string; file: string; line: number; character: number } {
+  const declaration = symbol.valueDeclaration ?? symbol.declarations?.[0]
+  const name = declaration ? (ts.getNameOfDeclaration(declaration) ?? declaration) : undefined
+  const source = name?.getSourceFile()
+  const at = source && name ? source.getLineAndCharacterOfPosition(name.getStart()) : { line: 0, character: 0 }
+
+  return { path, name: symbol.getName(), file: source?.fileName ?? "", line: at.line, character: at.character }
+}
+
 function readDocComment(source: ts.SourceFile, node: ts.Node): string | undefined {
   const text = source.getFullText()
   const comment = ts.getLeadingCommentRanges(text, node.getFullStart())?.at(-1)
@@ -321,6 +480,10 @@ function readDocComment(source: ts.SourceFile, node: ts.Node): string | undefine
   const inner = text.slice(comment.pos + 2, comment.end - 2)
 
   return inner.startsWith("*") && inner.slice(1).trim() ? inner : undefined
+}
+
+function hasStringIndex(type: ts.Type, checker: ts.TypeChecker): boolean {
+  return checker.getIndexInfosOfType(type).some((info) => (info.keyType.flags & ts.TypeFlags.String) !== 0)
 }
 
 function isAbstract(node: ts.ClassDeclaration): boolean {
@@ -336,16 +499,23 @@ interface IBaseType {
 function matchBase(
   type: ts.Type,
   checker: ts.TypeChecker,
-): { base: "Converter" | "Action" | "StyleQualifier" | "Component"; args: readonly ts.Type[] } | undefined {
+):
+  | { base: "Converter" | "Action" | "StyleQualifier" | "Component"; args: readonly ts.Type[]; lineage: string[] }
+  | undefined {
   const stack = [...resolveBaseTypes(type, [], checker)]
   const seen = new Set<ts.Symbol>()
+  const lineage: string[] = []
 
   while (stack.length > 0) {
     const current = stack.pop() as IBaseType
     const name = current.type.symbol?.getName()
 
     if (name === "Converter" || name === "Action" || name === QUALIFIER_BASE || name === COMPONENT_BASE) {
-      return { base: name, args: current.args }
+      return { base: name, args: current.args, lineage }
+    }
+
+    if (name) {
+      lineage.push(name)
     }
 
     if (current.type.symbol) {
@@ -429,10 +599,34 @@ function resolveAlias(source: ts.SourceFile, checker: ts.TypeChecker): IResolved
     return { resolved: false, members: [] }
   }
 
-  return { resolved: true, members: resolveMembers(type, checker, alias) }
+  const functions: string[] = []
+  const members = resolveMembers(type, checker, alias, (path) => functions.push(path))
+
+  return functions.length > 0 ? { resolved: true, members, functions } : { resolved: true, members }
 }
 
-export function resolveMembers(type: ts.Type, checker: ts.TypeChecker, location?: ts.Node): IMemberType[] {
+/**
+ * The members of a type as facts.
+ * @param onFunction Told of each member that is a function, however deep - its path and its symbol, or the symbol of
+ * the member holding it, for an array's element.
+ */
+function resolveMembers(
+  type: ts.Type,
+  checker: ts.TypeChecker,
+  location?: ts.Node,
+  onFunction?: (path: string, symbol: ts.Symbol) => void,
+): IMemberType[] {
+  return resolveMembersWithin(type, checker, location, [], "", onFunction)
+}
+
+function resolveMembersWithin(
+  type: ts.Type,
+  checker: ts.TypeChecker,
+  location: ts.Node | undefined,
+  enclosing: readonly ts.Type[],
+  within: string,
+  onFunction: ((path: string, symbol: ts.Symbol) => void) | undefined,
+): IMemberType[] {
   const members: IMemberType[] = []
 
   for (const symbol of checker.getPropertiesOfType(type)) {
@@ -440,16 +634,29 @@ export function resolveMembers(type: ts.Type, checker: ts.TypeChecker, location?
     const declared = at ? checker.getTypeOfSymbolAtLocation(symbol, at) : checker.getTypeOfSymbol(symbol)
     const optional = Boolean(symbol.flags & ts.SymbolFlags.Optional)
     const valueType = optional ? checker.getNonNullableType(declared) : declared
-    const classified = classify(valueType, checker)
+    const role = getRole(valueType)
+    const path = within ? `${within}.${symbol.getName()}` : symbol.getName()
+    const resolved = resolveTypeFact(
+      valueType,
+      checker,
+      location,
+      enclosing,
+      path,
+      (at) => onFunction?.(at, symbol),
+      onFunction,
+    )
     const member: IMemberType = {
       name: symbol.getName(),
       optional,
-      kind: classified.kind,
-      isFunction: classified.isFunction,
+      ...(role ? { kind: VALUE_ROLES.has(role) ? ("unknown" as const) : ("string" as const) } : resolved.fact),
     }
 
-    if (classified.enumValues) {
-      member.enumValues = classified.enumValues
+    if (role) {
+      member.role = role
+    }
+
+    if (resolved.isFunction) {
+      onFunction?.(path, symbol)
     }
 
     if (isReadonly(symbol)) {
@@ -468,36 +675,83 @@ export function resolveMembers(type: ts.Type, checker: ts.TypeChecker, location?
   return members
 }
 
-function resolveQualifierArgs(type: ts.Type, checker: ts.TypeChecker, location: ts.Node): IQualifierArg[] {
-  const refKinds = new Map<string, QualifierRefKind>()
+// A type's fact, its object members and array element resolved in turn - up to
+// a depth, never into a type it is already inside, never into a library type.
+function resolveTypeFact(
+  type: ts.Type,
+  checker: ts.TypeChecker,
+  location: ts.Node | undefined,
+  enclosing: readonly ts.Type[],
+  path = "",
+  onElementFunction?: (path: string) => void,
+  onFunction?: (path: string, symbol: ts.Symbol) => void,
+): { fact: ITypeFact; isFunction: boolean } {
+  const value = type.isUnion() ? checker.getNonNullableType(type) : type
 
-  for (const symbol of checker.getPropertiesOfType(type)) {
-    const declared = checker.getTypeOfSymbolAtLocation(symbol, location)
-    const kind = getRefKind(checker.getNonNullableType(declared))
+  if (value.flags & ts.TypeFlags.TypeParameter) {
+    return { fact: { kind: "unknown", parameter: value.symbol.getName() }, isFunction: false }
+  }
 
-    if (kind) {
-      refKinds.set(symbol.getName(), kind)
+  const classified = classify(value, checker)
+  const fact: ITypeFact = { kind: classified.kind }
+
+  if (classified.enumValues) {
+    fact.enumValues = classified.enumValues
+  }
+
+  if (classified.isFunction || enclosing.length >= MAX_FACT_DEPTH || enclosing.includes(value)) {
+    return { fact, isFunction: classified.isFunction }
+  }
+
+  if (classified.kind === "array" && checker.isArrayType(value)) {
+    const [element] = checker.getTypeArguments(value as ts.TypeReference)
+
+    if (element) {
+      const resolved = resolveTypeFact(
+        element,
+        checker,
+        location,
+        [...enclosing, value],
+        `${path}[]`,
+        onElementFunction,
+        onFunction,
+      )
+
+      fact.element = resolved.fact
+
+      if (resolved.isFunction) {
+        onElementFunction?.(`${path}[]`)
+      }
+    }
+  } else if (classified.kind === "object" && !isLibraryType(value)) {
+    fact.members = resolveMembersWithin(value, checker, location, [...enclosing, value], path, onFunction)
+
+    if (hasStringIndex(value, checker)) {
+      fact.open = true
     }
   }
 
-  return resolveMembers(type, checker, location).map((member) => {
-    const refKind = refKinds.get(member.name)
+  return { fact, isFunction: false }
+}
 
-    return refKind ? { ...member, refKind } : member
+function isLibraryType(type: ts.Type): boolean {
+  const declarations = type.symbol?.declarations ?? []
+
+  return declarations.some((declaration) => {
+    const source = declaration.getSourceFile()
+
+    return source.hasNoDefaultLib || LIBRARY_FILE.test(source.fileName)
   })
 }
 
-function getRefKind(type: ts.Type): QualifierRefKind | undefined {
-  switch (type.aliasSymbol?.getName()) {
-    case "PropertyRef":
-      return "property"
-    case "EventRef":
-      return "event"
-    case "ThemeTokenRef":
-      return "theme"
-    default:
-      return undefined
-  }
+function isUnknownFact(fact: ITypeFact): boolean {
+  return fact.kind === "unknown" && fact.parameter === undefined
+}
+
+function getRole(type: ts.Type): MemberRole | undefined {
+  const name = type.aliasSymbol?.getName()
+
+  return name === undefined ? undefined : ROLE_TYPES.get(name)
 }
 
 function isReadonly(symbol: ts.Symbol): boolean {
@@ -561,7 +815,7 @@ function collectStringLiterals(type: ts.Type): string[] | undefined {
   return values.length > 0 ? values : undefined
 }
 
-function overlay(base: ts.CompilerHost, virtual: Map<string, string>): ts.CompilerHost {
+function overlay(base: ts.CompilerHost, modules: ReadonlyMap<string, IModule>): ts.CompilerHost {
   const getSourceFile = base.getSourceFile.bind(base)
   const fileExists = base.fileExists.bind(base)
   const readFile = base.readFile.bind(base)
@@ -569,14 +823,18 @@ function overlay(base: ts.CompilerHost, virtual: Map<string, string>): ts.Compil
   return {
     ...base,
     getSourceFile: (fileName, languageVersion, onError, shouldCreate) => {
-      const content = virtual.get(normalize(fileName))
+      const module = modules.get(normalize(fileName))
 
-      return content !== undefined
-        ? ts.createSourceFile(fileName, content, languageVersion, true)
-        : getSourceFile(fileName, languageVersion, onError, shouldCreate)
+      if (!module) {
+        return getSourceFile(fileName, languageVersion, onError, shouldCreate)
+      }
+
+      module.file ??= ts.createSourceFile(fileName, module.text, languageVersion, true)
+
+      return module.file
     },
-    fileExists: (fileName) => virtual.has(normalize(fileName)) || fileExists(fileName),
-    readFile: (fileName) => virtual.get(normalize(fileName)) ?? readFile(fileName),
+    fileExists: (fileName) => modules.has(normalize(fileName)) || fileExists(fileName),
+    readFile: (fileName) => modules.get(normalize(fileName))?.text ?? readFile(fileName),
   }
 }
 

@@ -1,6 +1,6 @@
 <Component>
   <span name="title">{@Sandbox.appTitle | Truncate(length: 40)}</span>
-  <Greeting name="greeting" variant="primary" />
+  <Greeting name="greeting" variant="primary" shown.variant={shownVariant} />
 
   <span name="litEcho">{42}</span>
 
@@ -24,9 +24,82 @@
     <em name="nameMissing">{@Sandbox.nameMissing}</em>
   </If>
 
+  <span name="rowRaise">{@Sandbox.raiseLabel}</span>
+  <If value={userName}>
+    <Raise name="nameStarter" event="started" initial={userName} />
+  </If>
+  <span name="raised">{started.initial}</span>
+
+  <span name="rowShown">{@Sandbox.shownLabel}</span>
+  <span name="shown">{shownVariant}</span>
+
   <span name="rowEvent">{@Sandbox.eventLabel}</span>
   <button name="actionBtn" click.type={lastEvent} type={#Sandbox.buttonType}>{@Sandbox.actionLabel}</button>
   <span name="evtEcho">{lastEvent}</span>
+
+  <span name="rowHandler">{@Sandbox.handlerLabel}</span>
+  <button name="pointBtn" type={#Sandbox.buttonType}>{@Sandbox.handlerAction}</button>
+  <OnRaising event="pointBtn:click">
+    <Raise event="pointed" x={pointBtn:click.native.offsetX} />
+  </OnRaising>
+  <span name="pointEcho">{pointed.x}</span>
+
+  <span name="rowUpdate">{@Sandbox.updateLabel}</span>
+  <button name="clearBtn" type={#Sandbox.buttonType}>{@Sandbox.clearAction}</button>
+  <OnRaising event="clearBtn:click">
+    <Update property="userName" value="" />
+  </OnRaising>
+
+  <span name="rowEdits">{@Sandbox.editsLabel}</span>
+  <OnUpdating property="userName">
+    <Update property="nameEdits" value={nameEdits | Increment} />
+  </OnUpdating>
+  <span name="editCount">{nameEdits}</span>
+
+  <span name="rowExecute">{@Sandbox.executeLabel}</span>
+  <button name="signInBtn" type={#Sandbox.buttonType}>{@Sandbox.signInAction}</button>
+  <OnRaising event="signInBtn:click">
+    <Execute action="SignIn" user={userName} signingIn={signingIn} session={session} />
+  </OnRaising>
+  <If value={signingIn}>
+    <em name="signingInNote">{@Sandbox.signingIn}</em>
+  </If>
+  <span name="signedIn">{session.user}</span>
+  <span name="rowSignIns">{@Sandbox.signInsLabel}</span>
+  <span name="signIns">{session.names.length}</span>
+
+  <span name="rowList">{@Sandbox.listLabel}</span>
+  <input
+    name="todoInput"
+    value={draft}
+    input.target.value={draft}
+    placeholder={@Sandbox.todoPlaceholder}
+    type={#Sandbox.inputType}
+  />
+  <button name="addBtn" type={#Sandbox.buttonType}>{@Sandbox.addAction}</button>
+  <button name="reverseBtn" type={#Sandbox.buttonType}>{@Sandbox.reverseAction}</button>
+  <OnRaising event="addBtn:click">
+    <Execute action="AddTodo" title={draft} draft={draft} todos={todos} />
+  </OnRaising>
+  <OnRaising event="reverseBtn:click">
+    <Execute action="ReverseTodos" todos={todos} />
+  </OnRaising>
+  <div name="todoList">
+    <List name="todoItems" items={todos} key="id" Item:todos={todos}>
+      <Item:Component>
+        <div name="todo">
+          <span name="position">{index}</span>
+          <input name="title" value={item.title} input.target.value={item.title} type={#Sandbox.inputType} />
+          <button name="remove" type={#Sandbox.buttonType}>{@Sandbox.removeAction}</button>
+          <OnRaising event="remove:click">
+            <Execute action="RemoveTodo" id={item.id} todos={todos} />
+          </OnRaising>
+        </div>
+      </Item:Component>
+    </List>
+  </div>
+  <span name="rowTodos">{@Sandbox.todosLabel}</span>
+  <span name="todoCount">{todos.length}</span>
 
   <span name="rowRemote">{@Sandbox.remoteEventLabel}</span>
   <span add:name="add:remoteEvt">{actionBtn:click.type}</span>

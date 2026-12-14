@@ -1,0 +1,16 @@
+<Component>
+  <div name="chat" style="height: 200px; overflow-y: auto">
+    <List name="messages" items={messages} key="id" estimatedItemSize={28} overscan={2} threshold={3}
+          loading={loadingMessages} stickToEnd={true}>
+      <Item:Component>
+        <div name="message" style="height: 24px">{item.text}</div>
+      </Item:Component>
+    </List>
+  </div>
+  <OnRaising event="messages:endReached">
+    <Execute action="LoadMessages" messages={messages} loading={loadingMessages} />
+  </OnRaising>
+  <OnRaising event="messages:startReached">
+    <Execute action="LoadMessages" messages={messages} loading={loadingMessages} older={true} />
+  </OnRaising>
+</Component>

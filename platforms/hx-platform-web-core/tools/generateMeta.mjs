@@ -12,6 +12,29 @@ const data = require("@vscode/web-custom-data/data/browsers.html-data.json")
 
 const valueSets = new Map(data.valueSets.map((set) => [set.name, set.values.map((value) => value.name)]))
 
+// An `on*` handler attribute names an event the element raises, bound by its
+// name alone (`click.clientX={x}`, `<OnRaising event="add:click">`).
+const HANDLER_PREFIX = "on"
+
+function isHandler(attribute) {
+  return attribute.name.startsWith(HANDLER_PREFIX)
+}
+
+function eventOf(attribute) {
+  const event = { name: attribute.name.slice(HANDLER_PREFIX.length), optional: true, kind: "object" }
+  const docs = summarize(attribute.description)
+
+  if (docs) {
+    event.docs = docs
+  }
+
+  return event
+}
+
+function sortByName(attributes) {
+  return [...attributes].sort((a, b) => a.name.localeCompare(b.name))
+}
+
 const components = [...data.tags]
   .sort((a, b) => a.name.localeCompare(b.name))
   .map((tag) => {
@@ -29,8 +52,9 @@ const components = [...data.tags]
     }
 
     const props = []
+    const attributes = sortByName(tag.attributes ?? [])
 
-    for (const attribute of [...(tag.attributes ?? [])].sort((a, b) => a.name.localeCompare(b.name))) {
+    for (const attribute of attributes.filter((candidate) => !isHandler(candidate))) {
       const member = memberOf(attribute)
       const attributeDocs = summarize(attribute.description)
 
@@ -45,6 +69,12 @@ const components = [...data.tags]
       entry.props = props
     }
 
+    const events = attributes.filter(isHandler).map(eventOf)
+
+    if (events.length > 0) {
+      entry.events = events
+    }
+
     return entry
   })
 
@@ -55,16 +85,16 @@ const components = [...data.tags]
 // value validator leaves them alone.
 function memberOf(attribute) {
   if (attribute.valueSet === "v") {
-    return { name: attribute.name, optional: true, kind: "boolean", isFunction: false }
+    return { name: attribute.name, optional: true, kind: "boolean" }
   }
 
   const values = attribute.valueSet ? valueSets.get(attribute.valueSet) : undefined
 
   if (values && values.length > 0) {
-    return { name: attribute.name, optional: true, kind: "enum", enumValues: values, isFunction: false }
+    return { name: attribute.name, optional: true, kind: "enum", enumValues: values }
   }
 
-  return { name: attribute.name, optional: true, kind: "unknown", isFunction: false }
+  return { name: attribute.name, optional: true, kind: "unknown" }
 }
 
 function summarize(description) {
@@ -83,6 +113,7 @@ const meta = {
   schemaVersion: 1,
   package: "@heleonix/hx-platform-web-core",
   components,
+  events: sortByName(data.globalAttributes.filter(isHandler)).map(eventOf),
 }
 
 const out = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../hx.meta.json")

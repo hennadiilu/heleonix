@@ -1,52 +1,84 @@
-import type { Component, IScheduler, IStyleDriver, IStyleEffect, IStyleRule } from "@heleonix/hx-core"
+import type { Component, IStyleDriver, IStyleEffect, IStyleRule } from "@heleonix/hx-core"
 import type { IStyleDeclarations } from "@heleonix/hx-language"
 import type { IWebDocument } from "../IWebDocument"
+import type { WebScheduler } from "../WebScheduler"
 import { composeKeyframes } from "./composeKeyframes"
 import { composeRule } from "./composeRule"
+import { WebClassChanges } from "./WebClassChanges"
+import { WebGatePulses } from "./WebGatePulses"
+import { WebGateRegistry } from "./WebGateRegistry"
 import { WebStyleEffect } from "./WebStyleEffect"
-import type { StyleSheetTarget } from "./StyleSheetTarget"
+import type { WebStyleSheet } from "./WebStyleSheet"
 
 export class WebStyleDriver<TNode> implements IStyleDriver {
-  private readonly sheet: StyleSheetTarget
+  private readonly sheet: WebStyleSheet
 
   private readonly document: IWebDocument<TNode>
 
   private readonly rootsOf: (component: Component) => readonly TNode[]
 
-  private readonly scheduler: IScheduler
+  private readonly scheduler: WebScheduler
+
+  private readonly gates = new WebGateRegistry()
+
+  private readonly pulses: WebGatePulses<TNode>
+
+  private readonly classes: WebClassChanges<TNode>
+
+  private readonly sheetChanges: (() => void)[] = []
 
   public constructor(
-    sheet: StyleSheetTarget,
+    sheet: WebStyleSheet,
     document: IWebDocument<TNode>,
     rootsOf: (component: Component) => readonly TNode[],
-    scheduler: IScheduler,
+    scheduler: WebScheduler,
   ) {
     this.sheet = sheet
     this.document = document
     this.rootsOf = rootsOf
     this.scheduler = scheduler
+    this.pulses = new WebGatePulses(document, scheduler, this.gates)
+    this.classes = new WebClassChanges(document, scheduler)
   }
 
-  // Sheet writes go through the commit phase in order with the class changes of
-  // the effects, so an element never shows a class whose rule is already gone or
-  // not there yet, and a rule released and re-inserted before a flush survives it.
+  // Sheet writes go through the commit phase with the class changes of the
+  // effects, so an element never shows a class whose rule is already gone or not
+  // there yet; they keep their order, so a rule released and re-inserted before a
+  // commit survives it.
   public insertRule(rule: IStyleRule): void {
     const css = composeRule(rule)
 
-    this.scheduler.scheduleCommit(() => this.sheet.insert(rule.id, css))
+    this.gates.add(rule)
+
+    this.changeSheet(() => this.sheet.insert(rule.id, css))
   }
 
   public insertKeyframes(id: string, frames: Readonly<Record<string, IStyleDeclarations>>): void {
     const css = composeKeyframes(id, frames)
 
-    this.scheduler.scheduleCommit(() => this.sheet.insert(id, css))
+    this.changeSheet(() => this.sheet.insert(id, css))
   }
 
   public remove(id: string): void {
-    this.scheduler.scheduleCommit(() => this.sheet.remove(id))
+    this.gates.remove(id)
+
+    this.changeSheet(() => this.sheet.remove(id))
   }
 
   public createEffect(component: Component): IStyleEffect {
-    return new WebStyleEffect(this.document, this.rootsOf(component), this.scheduler)
+    return new WebStyleEffect(this.document, this.rootsOf(component), this.scheduler, this.pulses, this.classes)
+  }
+
+  private changeSheet(change: () => void): void {
+    this.sheetChanges.push(change)
+    this.scheduler.scheduleCommit(this.applySheetChanges)
+  }
+
+  private readonly applySheetChanges = (): void => {
+    for (const change of this.sheetChanges.splice(0)) {
+      change()
+    }
+
+    this.sheet.flush()
   }
 }

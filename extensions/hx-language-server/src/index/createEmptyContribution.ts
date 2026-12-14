@@ -12,16 +12,5 @@ export function createEmptyContribution(): IIndexContribution {
     entryDocs[kind] = {}
   }
 
-  return {
-    components: [],
-    tagProperties: {},
-    usedTags: {},
-    references,
-    entryReferrers,
-    componentState: {},
-    entryParameters: {},
-    namedControls: {},
-    componentDocs: {},
-    entryDocs,
-  }
+  return { references, entryReferrers, namedControls: {}, entryDocs }
 }

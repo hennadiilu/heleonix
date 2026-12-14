@@ -1,5 +1,10 @@
+---
+props: { /** Visual emphasis of the greeting. */ variant?: 'primary' | 'secondary' | 'danger' }
+events: { /** Raised once the greeting is built. */ shown: { variant?: string } }
+---
 <Component>
   <div>
     <strong name="label">{@Sandbox.fancyGreeting}</strong>
   </div>
+  <Raise event="shown" variant={variant} />
 </Component>

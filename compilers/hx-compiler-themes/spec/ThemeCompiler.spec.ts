@@ -1,5 +1,6 @@
 import { ThemeCompiler, HeleonixThemeCompilerError } from "@heleonix/hx-compiler-themes"
 import { Merger } from "@heleonix/hx-utils"
+import { mergeStyleDeclarationRecords } from "@heleonix/hx-language"
 
 const compiler = new ThemeCompiler()
 
@@ -59,11 +60,14 @@ Spacing { xs: 4px; sm: 8px; md: 12px; }`
 
       expect(definition.tokens).toEqual({ FontFamilies: { sans: '"Inter", system-ui' } })
       expect(definition.fontFaces).toEqual({
-        "font-family: inter; font-weight: 400 700": {
-          "font-family": '"Inter"',
-          src: 'url("/fonts/Inter.woff2") format("woff2")',
-          "font-weight": "400 700",
-        },
+        "font-family: inter; font-weight: 400 700": [
+          "font-family",
+          '"Inter"',
+          "src",
+          'url("/fonts/Inter.woff2") format("woff2")',
+          "font-weight",
+          "400 700",
+        ],
       })
     })
 
@@ -96,10 +100,7 @@ Spacing { xs: 4px; sm: 8px; md: 12px; }`
       const definition = await compiler.compile(source, {}, { name: "Motion" })
 
       expect(definition.keyframes).toEqual({
-        pulse: {
-          "from, to": { transform: "scale(1)" },
-          "50%": { transform: "scale({pulseScale})" },
-        },
+        pulse: { "from, to": ["transform", "scale(1)"], "50%": ["transform", "scale({pulseScale})"] },
       })
     })
   })
@@ -112,7 +113,7 @@ Spacing { xs: 4px; sm: 8px; md: 12px; }`
         { name: "Primitives" },
       )
 
-      expect(definition.counterStyles).toEqual({ "my-counter": { system: "cyclic", symbols: "'*'" } })
+      expect(definition.counterStyles).toEqual({ "my-counter": ["system", "cyclic", "symbols", "'*'"] })
     })
   })
 
@@ -220,7 +221,7 @@ Palette { Blue { t60: #ff0000; } }`
       })
     })
 
-    it("then Merger.mergeDeeply retunes a font face per descriptor and adds a face of another identity", async () => {
+    it("then mergeStyleDeclarationRecords retunes a font face per descriptor and adds a face of another identity", async () => {
       const base = await compiler.compile(
         '@font-face { font-family: "Inter"; src: url(/inter.woff2); font-weight: 400 700; }',
         {},
@@ -233,14 +234,18 @@ Palette { Blue { t60: #ff0000; } }`
         { name: "Brand" },
       )
 
-      expect(Merger.mergeDeeply(base.fontFaces, overlay.fontFaces)).toEqual({
-        "font-family: inter; font-weight: 400 700": {
-          "font-family": "Inter",
-          src: "url(/inter.woff2)",
-          "font-weight": "400 700",
-          "font-display": "swap",
-        },
-        "font-family: brand": { "font-family": "Brand", src: "url(/brand.woff2)" },
+      expect(mergeStyleDeclarationRecords(base.fontFaces, overlay.fontFaces!)).toEqual({
+        "font-family: inter; font-weight: 400 700": [
+          "font-family",
+          "Inter",
+          "src",
+          "url(/inter.woff2)",
+          "font-weight",
+          "400 700",
+          "font-display",
+          "swap",
+        ],
+        "font-family: brand": ["font-family", "Brand", "src", "url(/brand.woff2)"],
       })
     })
   })

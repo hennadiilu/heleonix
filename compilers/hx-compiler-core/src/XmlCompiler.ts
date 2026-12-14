@@ -35,7 +35,7 @@ export abstract class XmlCompiler<TResult> {
       throw new HeleonixCompilerError(Errors.invalidRootElement, expected, root.tag)
     }
 
-    return this.compileElement(root, dimension, options ?? {}, header)
+    return this.compileElement(root, dimension, options ?? {}, header, source.length - header.body.length)
   }
 
   public compileDocs(source: string, dimension: IDimension, options?: ICompilerOptions): IDocsEntry | undefined {
@@ -65,5 +65,6 @@ export abstract class XmlCompiler<TResult> {
     dimension: IDimension,
     options: ICompilerOptions,
     header: IFrontmatterDocument,
+    offset: number,
   ): TResult | Promise<TResult>
 }

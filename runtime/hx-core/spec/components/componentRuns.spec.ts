@@ -34,6 +34,10 @@ class DeferredLoader {
 
   public isDeferred = false
 
+  public findLoadedDefinition(): undefined {
+    return undefined
+  }
+
   public loadDefinition(tag: string): Promise<IComponentDefinition> {
     const definition: IComponentDefinition = { tag, dimension: {}, type: "Gated" }
 
@@ -48,10 +52,14 @@ class DeferredLoader {
 function createManager(): {
   manager: ComponentManager
   loader: DeferredLoader
-  styles: { apply: jasmine.Spy; remove: jasmine.Spy }
+  styles: { apply: jasmine.Spy; remove: jasmine.Spy; preload: jasmine.Spy }
 } {
   const loader = new DeferredLoader()
-  const styles = { apply: jasmine.createSpy("apply").and.resolveTo(), remove: jasmine.createSpy("remove") }
+  const styles = {
+    apply: jasmine.createSpy("apply").and.resolveTo(),
+    remove: jasmine.createSpy("remove"),
+    preload: jasmine.createSpy("preload"),
+  }
 
   const manager = new ComponentManager(
     loader as never,
@@ -77,7 +85,7 @@ class FakeElement extends PlatformComponent {
 
 const emitter = { on: (): void => {}, off: (): void => {} }
 
-const literal = (name: string): IComponentProperty => ({ name, binding: { type: "literal", value: `"${name}"` } })
+const literal = (name: string): IComponentProperty => ({ name, type: "literal", value: `"${name}"` })
 
 // Binding `a` stays pending until released, so a stop can land between it and
 // the bindings after it.
@@ -101,9 +109,6 @@ function createBindingHarness(type: string): {
       },
       unbind: (): void => {},
       rebind: (target: string): void => void rebound.push(target),
-      getActiveEndpoints: (): string[] => [],
-      endpointActivated: emitter,
-      endpointDeactivated: emitter,
     },
     get components(): ComponentManager {
       return manager
@@ -111,7 +116,10 @@ function createBindingHarness(type: string): {
   }
 
   const manager = new ComponentManager(
-    { loadDefinition: (tag: string) => Promise.resolve({ tag, dimension: {}, type }) } as never,
+    {
+      loadDefinition: (tag: string) => Promise.resolve({ tag, dimension: {}, type }),
+      findLoadedDefinition: () => undefined,
+    } as never,
     { current: {} } as never,
     {} as never,
     new Map<string, never>([

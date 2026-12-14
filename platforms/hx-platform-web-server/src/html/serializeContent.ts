@@ -34,6 +34,10 @@ export function serializeContent(node: ServerNode): string {
     }
   }
 
+  if (node.rules !== undefined) {
+    html += node.rules.join("\n").replace(/<\//g, "<\\/")
+  }
+
   return html
 }
 

@@ -7,6 +7,13 @@ export class FrameworkComponentDefinitionSource extends DefinitionSource<ICompon
       case "Content":
       case "Children":
       case "If":
+      case "Raise":
+      case "OnRaising":
+      case "Update":
+      case "OnUpdating":
+      case "Execute":
+      case "List":
+      case "Item":
         // TODO: Implement and add more here.
         return Promise.resolve([{ tag: name, dimension, type: name }])
       default:

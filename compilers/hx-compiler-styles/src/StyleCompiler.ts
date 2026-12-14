@@ -1,12 +1,18 @@
 import { BlockCompiler, ICompilerOptions } from "@heleonix/hx-compiler-core"
 import type { IBlock, IBlockDocument, IBlockNode, IFrontmatterDocument } from "@heleonix/hx-compiler-core"
 import {
+  parseQualifierName,
+  parseQualifierUsage,
+  SCOPE_QUALIFIER,
+  setStyleDeclaration,
+  splitOnTopLevel,
   stringifyRuleKey,
   type DimensionUsage,
   type IDimension,
   type IQualifierUsage,
   type IStyleDeclarations,
   type IStyleDefinition,
+  type IStyleRules,
   type Kind,
 } from "@heleonix/hx-language"
 import { Errors } from "./errors/Errors"
@@ -24,7 +30,7 @@ type Segment =
   | { readonly type: "keyframes"; readonly name: string }
 
 interface StyleOutput {
-  rules: Record<string, IStyleDeclarations>
+  rules: Map<string, IStyleDeclarations>
   keyframes: Record<string, Record<string, IStyleDeclarations>>
   applies: Record<string, string[]>
 }
@@ -40,7 +46,7 @@ export class StyleCompiler extends BlockCompiler<IStyleDefinition> {
     dimension: IDimension,
     options: ICompilerOptions,
   ): IStyleDefinition {
-    const output: StyleOutput = { rules: {}, keyframes: {}, applies: {} }
+    const output: StyleOutput = { rules: new Map(), keyframes: {}, applies: {} }
 
     walk(document.nodes, [], output)
 
@@ -48,7 +54,7 @@ export class StyleCompiler extends BlockCompiler<IStyleDefinition> {
       name: options.name ?? "",
       dimension,
       usage: normalizeUsage(header.frontmatter["usage"]),
-      rules: output.rules,
+      rules: flattenRules(output.rules),
     }
 
     if (Object.keys(output.keyframes).length > 0) {
@@ -66,9 +72,15 @@ export class StyleCompiler extends BlockCompiler<IStyleDefinition> {
 function walk(nodes: IBlockNode[], chain: Segment[], output: StyleOutput): void {
   for (const node of nodes) {
     if (node.kind === "declaration") {
-      const declarations = (output.rules[composeSignature(chain)] ??= {})
+      const signature = composeSignature(chain)
+      let declarations = output.rules.get(signature)
 
-      declarations[node.name] = node.value
+      if (!declarations) {
+        declarations = []
+        output.rules.set(signature, declarations)
+      }
+
+      setStyleDeclaration(declarations, node.name, node.value)
     } else if (node.kind === "statement") {
       applyStatement(node.text, chain, output)
     } else {
@@ -90,7 +102,7 @@ function walkBlock(block: IBlock, chain: Segment[], output: StyleOutput): void {
 }
 
 function applyStatement(text: string, chain: Segment[], output: StyleOutput): void {
-  const token = parseArgs(extractArgs(text))["token"]
+  const token = parseQualifierUsage(text).args["token"]
 
   if (token === undefined) {
     return
@@ -110,7 +122,7 @@ function composeSignature(chain: Segment[]): string {
     if (segment.type === "style") {
       if (styleIndex < 0) {
         styleIndex = usages.length
-        usages.push({ name: "Style", args: { for: segment.forPath } })
+        usages.push({ name: SCOPE_QUALIFIER, args: { for: segment.forPath } })
       } else {
         usages[styleIndex].args["for"] += `.${segment.forPath}`
       }
@@ -148,8 +160,7 @@ function parsePrelude(prelude: string): Segment {
     const isElement = prelude.charAt(1) === ":"
     const body = prelude.replace(/^:+/, "")
     const open = body.indexOf("(")
-    const rawName = open < 0 ? body : body.slice(0, open)
-    const name = toPascalCase(rawName)
+    const name = parseQualifierName(open < 0 ? body : body.slice(0, open))
     const usage: IQualifierUsage =
       open < 0 ? { name, args: {} } : { name, args: {}, positional: body.slice(open + 1, body.lastIndexOf(")")).trim() }
 
@@ -165,13 +176,11 @@ function parsePrelude(prelude: string): Segment {
   }
 
   if (prelude.startsWith(HX_PREFIX)) {
-    const open = prelude.indexOf("(")
-    const word = (open < 0 ? prelude.slice(HX_PREFIX.length) : prelude.slice(HX_PREFIX.length, open)).trim()
-    const args = open < 0 ? {} : parseArgs(extractArgs(prelude))
+    const usage = parseQualifierUsage(prelude.slice(HX_PREFIX.length))
 
-    return word === "style"
-      ? { type: "style", forPath: args["for"] ?? "" }
-      : { type: "qualifier", usage: { name: toPascalCase(word), args } }
+    return usage.name === "style"
+      ? { type: "style", forPath: usage.args["for"] ?? "" }
+      : { type: "qualifier", usage: { ...usage, name: parseQualifierName(usage.name) } }
   }
 
   if (prelude.charAt(0) === "@") {
@@ -189,11 +198,11 @@ function collectFrames(nodes: IBlockNode[]): Record<string, IStyleDeclarations> 
       continue
     }
 
-    const declarations: IStyleDeclarations = {}
+    const declarations: IStyleDeclarations = []
 
     for (const child of node.nodes) {
       if (child.kind === "declaration") {
-        declarations[child.name] = child.value
+        setStyleDeclaration(declarations, child.name, child.value)
       }
     }
 
@@ -203,6 +212,16 @@ function collectFrames(nodes: IBlockNode[]): Record<string, IStyleDeclarations> 
   return frames
 }
 
+function flattenRules(rules: ReadonlyMap<string, IStyleDeclarations>): IStyleRules {
+  const flat: IStyleRules = []
+
+  for (const [signature, declarations] of rules) {
+    flat.push(signature, declarations)
+  }
+
+  return flat
+}
+
 function canonicalizeMediaQuery(query: string): string {
   const normalized = query
     .replace(/\s+/g, " ")
@@ -210,9 +229,9 @@ function canonicalizeMediaQuery(query: string): string {
     .replace(/\s*,\s*/g, ",")
     .trim()
 
-  return splitTopLevel(normalized, ",")
+  return splitOnTopLevel(normalized, ",")
     .map((part) =>
-      splitTopLevelWord(part.trim(), "and")
+      splitOnTopLevel(part.trim(), " and ")
         .map((operand) => operand.trim())
         .sort()
         .join(" and "),
@@ -220,146 +239,6 @@ function canonicalizeMediaQuery(query: string): string {
     .join(",")
 }
 
-function parseArgs(inner: string): Record<string, string> {
-  const args: Record<string, string> = {}
-
-  for (const raw of splitTopLevel(inner, ",")) {
-    const arg = raw.trim()
-
-    if (arg === "") {
-      continue
-    }
-
-    const colon = findTopLevelIndex(arg, ":")
-
-    if (colon > 0) {
-      args[arg.slice(0, colon).trim()] = arg.slice(colon + 1).trim()
-    }
-  }
-
-  return args
-}
-
-function extractArgs(text: string): string {
-  const open = text.indexOf("(")
-
-  return open < 0 ? "" : text.slice(open + 1, text.lastIndexOf(")"))
-}
-
-function toPascalCase(name: string): string {
-  return name
-    .split("-")
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join("")
-}
-
 function normalizeUsage(raw: string | undefined): DimensionUsage | undefined {
   return raw === "extend" ? "extend" : raw === "override" ? "override" : undefined
-}
-
-function splitTopLevel(input: string, separator: string): string[] {
-  const result: string[] = []
-  let depth = 0
-  let quote = ""
-  let start = 0
-
-  for (let i = 0; i < input.length; i++) {
-    const ch = input.charAt(i)
-
-    if (quote) {
-      if (ch === quote) {
-        quote = ""
-      }
-    } else if (ch === "'" || ch === '"') {
-      quote = ch
-    } else if (ch === "(" || ch === "[" || ch === "{") {
-      depth++
-    } else if (ch === ")" || ch === "]" || ch === "}") {
-      if (depth > 0) {
-        depth--
-      }
-    } else if (ch === separator && depth === 0) {
-      result.push(input.slice(start, i))
-      start = i + 1
-    }
-  }
-
-  result.push(input.slice(start))
-
-  return result
-}
-
-function splitTopLevelWord(input: string, word: string): string[] {
-  const result: string[] = []
-  let depth = 0
-  let quote = ""
-  let start = 0
-  let i = 0
-
-  while (i < input.length) {
-    const ch = input.charAt(i)
-
-    if (quote) {
-      if (ch === quote) {
-        quote = ""
-      }
-
-      i++
-    } else if (ch === "'" || ch === '"') {
-      quote = ch
-      i++
-    } else if (ch === "(" || ch === "[" || ch === "{") {
-      depth++
-      i++
-    } else if (ch === ")" || ch === "]" || ch === "}") {
-      if (depth > 0) {
-        depth--
-      }
-
-      i++
-    } else if (
-      depth === 0 &&
-      input.charAt(i - 1) === " " &&
-      input.startsWith(word, i) &&
-      input.charAt(i + word.length) === " "
-    ) {
-      result.push(input.slice(start, i - 1))
-      i += word.length + 1
-      start = i
-    } else {
-      i++
-    }
-  }
-
-  result.push(input.slice(start))
-
-  return result
-}
-
-function findTopLevelIndex(input: string, target: string): number {
-  let depth = 0
-  let quote = ""
-
-  for (let i = 0; i < input.length; i++) {
-    const ch = input.charAt(i)
-
-    if (quote) {
-      if (ch === quote) {
-        quote = ""
-      }
-    } else if (ch === "'" || ch === '"') {
-      quote = ch
-    } else if (ch === "(" || ch === "[" || ch === "{") {
-      depth++
-    } else if (ch === ")" || ch === "]" || ch === "}") {
-      if (depth > 0) {
-        depth--
-      }
-    } else if (ch === target && depth === 0) {
-      return i
-    }
-  }
-
-  return -1
 }

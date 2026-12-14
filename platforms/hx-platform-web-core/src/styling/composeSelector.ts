@@ -1,4 +1,6 @@
 import type { StyleCondition } from "@heleonix/hx-core"
+import { formatQualifierName } from "@heleonix/hx-language"
+import { formatGateAttribute } from "./formatGateAttribute"
 
 // CSS pseudo-elements (`::`), distinguished from pseudo-classes (`:`); a rule has
 // at most one, always serialized last.
@@ -32,9 +34,7 @@ export function composeSelector(className: string, conditions: readonly StyleCon
         selector += css
       }
     } else if ("gate" in condition) {
-      // The gate id is already an attribute-safe slug (from the qualifier), and
-      // must match the `data-hx-<id>` the qualifier's `attach` toggles verbatim.
-      selector += `[data-hx-${condition.gate}]`
+      selector += `[${formatGateAttribute(condition.gate)}]`
     }
   }
 
@@ -43,12 +43,8 @@ export function composeSelector(className: string, conditions: readonly StyleCon
 
 function pseudoToCss(pseudo: string): string {
   const open = pseudo.indexOf("(")
-  const slug = toKebabCase(open < 0 ? pseudo : pseudo.slice(0, open))
+  const slug = formatQualifierName(open < 0 ? pseudo : pseudo.slice(0, open))
   const arg = open < 0 ? "" : pseudo.slice(open)
 
   return `${PSEUDO_ELEMENTS.has(slug) ? "::" : ":"}${slug}${arg}`
-}
-
-function toKebabCase(name: string): string {
-  return name.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase()
 }

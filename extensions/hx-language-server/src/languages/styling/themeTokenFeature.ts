@@ -1,5 +1,7 @@
-import { CompletionItem, CompletionItemKind, Hover, MarkupKind, Range, TextEdit } from "vscode-languageserver"
+import { CompletionItem, CompletionItemKind, Hover, MarkupKind } from "vscode-languageserver"
 import { TextDocument } from "vscode-languageserver-textdocument"
+import { createCompletionItem } from "../../lsp/createCompletionItem"
+import { createReplaceRange } from "../../lsp/createReplaceRange"
 
 const PATH_CHAR = /[A-Za-z0-9_.]/
 
@@ -38,9 +40,13 @@ export function completeThemeToken(
     }
   }
 
-  const range = Range.create(doc.positionAt(offset - partial.length), doc.positionAt(offset))
+  const range = createReplaceRange(doc, offset, partial.length)
 
-  return [...segments].map(([segment, value]) => createItem(segment, value, range))
+  return [...segments].map(([segment, value]) =>
+    value === undefined
+      ? createCompletionItem(segment, CompletionItemKind.Module, range)
+      : { ...createCompletionItem(segment, CompletionItemKind.Field, range), detail: value },
+  )
 }
 
 export function hoverThemeToken(
@@ -67,21 +73,6 @@ export function hoverThemeToken(
   return { contents: { kind: MarkupKind.Markdown, value: lines.join("\n") } }
 }
 
-function createItem(label: string, value: string | undefined, range: Range): CompletionItem {
-  const result: CompletionItem = {
-    label,
-    kind: value === undefined ? CompletionItemKind.Module : CompletionItemKind.Field,
-    filterText: label,
-    textEdit: TextEdit.replace(range, label),
-  }
-
-  if (value !== undefined) {
-    result.detail = value
-  }
-
-  return result
-}
-
 function readThemePrefixAt(text: string, offset: number): string | undefined {
   let start = offset
 
@@ -93,23 +84,14 @@ function readThemePrefixAt(text: string, offset: number): string | undefined {
 }
 
 function readThemePathAt(text: string, offset: number): string | undefined {
-  let start = offset
-
-  while (start > 0 && PATH_CHAR.test(text.charAt(start - 1))) {
-    start -= 1
-  }
-
-  if (!(text.charAt(start - 1) === "$" && text.charAt(start - 2) === "{")) {
-    return undefined
-  }
-
+  const prefix = readThemePrefixAt(text, offset)
   let end = offset
 
-  while (end < text.length && PATH_CHAR.test(text.charAt(end))) {
+  while (prefix !== undefined && end < text.length && PATH_CHAR.test(text.charAt(end))) {
     end += 1
   }
 
-  return text.slice(start, end)
+  return prefix === undefined ? undefined : prefix + text.slice(offset, end)
 }
 
 function resolveAliasChain(path: string, themeTokens: ReadonlyMap<string, string>): string[] {

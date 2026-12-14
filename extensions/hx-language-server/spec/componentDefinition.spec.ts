@@ -4,9 +4,9 @@ import type { IComponentInfo } from "@heleonix/hx-analyzer"
 import { findComponentDefinition } from "../src/languages/component/componentDefinition"
 
 const components: IComponentInfo[] = [
-  { name: "Card", open: false, members: [], file: "C:/proj/Card.ts", line: 3, character: 13 },
+  { name: "Card", open: false, events: [], members: [], file: "C:/proj/Card.ts", line: 3, character: 13 },
   // a native/hxm component carries no source location
-  { name: "span", open: true, members: [] },
+  { name: "span", open: true, events: [], members: [] },
 ]
 
 describe("findComponentDefinition", () => {

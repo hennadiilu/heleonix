@@ -12,6 +12,10 @@ import { joinFQPropertyName } from "@heleonix/hx-language"
 import type { IBindingExpression } from "@heleonix/hx-language"
 
 class FakeDictionaryDefinitionLoader {
+  public findLoadedDefinition(): undefined {
+    return undefined
+  }
+
   public loadDefinition(name: string): Promise<{ entries: Record<string, string> }> {
     return Promise.resolve({ entries: { hi: `dict:${name}.hi` } })
   }
@@ -21,6 +25,10 @@ class FakeDictionaryDefinitionLoader {
 class DeferredDictionaryDefinitionLoader {
   public readonly loads: ((hi: string) => void)[] = []
 
+  public findLoadedDefinition(): undefined {
+    return undefined
+  }
+
   public loadDefinition(): Promise<{ entries: Record<string, string> }> {
     return new Promise((resolve) => void this.loads.push((hi) => resolve({ entries: { hi } })))
   }
@@ -29,12 +37,20 @@ class DeferredDictionaryDefinitionLoader {
 class SwitchableDictionaryDefinitionLoader {
   public hi = "en"
 
+  public findLoadedDefinition(): undefined {
+    return undefined
+  }
+
   public loadDefinition(): Promise<{ entries: Record<string, string> }> {
     return Promise.resolve({ entries: { hi: this.hi } })
   }
 }
 
 class FakeConfigDefinitionLoader {
+  public findLoadedDefinition(): undefined {
+    return undefined
+  }
+
   public loadDefinition(name: string): Promise<{ entries: Record<string, string> }> {
     return Promise.resolve({ entries: { size: `cfg:${name}.size` } })
   }
@@ -78,6 +94,19 @@ class SyncDoubleConverter extends Converter<number, number> {
   }
 }
 
+// A synchronous converter scaling by its `factor` parameter.
+class SyncScaleConverter extends Converter<number, number, { factor: number }> {
+  public static readonly hxName = "SyncScale"
+
+  public format(value: number, { factor }: { factor: number }): number {
+    return value * factor
+  }
+
+  public parse(value: number, { factor }: { factor: number }): number {
+    return value / factor
+  }
+}
+
 function createBinder(dictionaries: object = new FakeDictionaryDefinitionLoader()): {
   binder: Binder
   state: StateManager
@@ -88,6 +117,7 @@ function createBinder(dictionaries: object = new FakeDictionaryDefinitionLoader(
       ["Upper", UpperConverter],
       ["Double", DoubleConverter],
       ["SyncDouble", SyncDoubleConverter],
+      ["SyncScale", SyncScaleConverter],
     ]),
     () => ({}) as IConverterContext,
   )
@@ -181,7 +211,7 @@ describe("Binder", () => {
     state.setValue(joinFQPropertyName("app", "name"), "bob")
     await binder.bind("Card:title", createUpperBinding("name", ["Upper"]), "app")
 
-    binder.unbind("Card:title")
+    binder.unbind("Card:title", "app")
     state.setValue(joinFQPropertyName("app", "name"), "later")
     await flush()
 
@@ -221,6 +251,26 @@ describe("Binder", () => {
     await flush()
 
     expect(state.getValue("app:b")).toBe("EDITED")
+  })
+
+  describe("resolveConstant", () => {
+    it("then resolves a dictionary or config entry reading no state, a converter applied", async () => {
+      const { binder } = createBinder()
+
+      expect(await binder.resolveConstant({ type: "dictionary", value: "Labels.hi" }, "app")).toBe("dict:Labels.hi")
+      expect(await binder.resolveConstant({ type: "config", value: "UI.size", converters: ["Upper"] }, "app")).toBe(
+        "CFG:UI.SIZE",
+      )
+    })
+
+    it("then tells a binding reading state apart, its source or a converter's argument", async () => {
+      const { binder } = createBinder()
+
+      expect(await binder.resolveConstant({ type: "state", value: "n" }, "app")).toBe(Binder.VARYING)
+      expect(
+        await binder.resolveConstant({ type: "config", value: "UI.size", converters: ["SyncScale(factor: n)"] }, "app"),
+      ).toBe(Binder.VARYING)
+    })
   })
 
   describe("given a dictionary that resolves out of order", () => {
@@ -270,14 +320,14 @@ describe("Binder", () => {
       const { binder, state } = createBinder(dictionaries)
 
       void binder.bind("Card:title", binding, "app")
-      binder.unbind("Card:title")
+      binder.unbind("Card:title", "app")
 
       dictionaries.loads[0]("en")
       await flush()
 
       expect(dictionaries.loads.length).toBe(1)
       expect(state.getValue("Card:title")).toBeUndefined()
-      expect(binder.getActiveEndpoints("Card")).toEqual([])
+      expect(state.isInterested("Card:title")).toBeFalse()
     })
   })
 
@@ -337,110 +387,224 @@ describe("Binder", () => {
     })
   })
 
-  describe("given the endpoints a binding reaches components by", () => {
-    it("then activates both ends of a plain state edge", () => {
-      const { binder } = createBinder()
-      const activated: string[] = []
+  describe("given bindings of one property from nested scopes", () => {
+    const literal = (value: unknown): IBindingExpression => ({ type: "literal", value: JSON.stringify(value) })
 
-      binder.endpointActivated.on("Card", (_fqComponentName, localPath) => activated.push(localPath))
-      void binder.bind("Card:title", { type: "state", value: "name" }, "app")
+    it("then keeps the binding of the enclosing scope, whichever binds first", () => {
+      const first = createBinder()
+      const second = createBinder()
 
-      expect(activated).toEqual(["title"])
-      expect(binder.getActiveEndpoints("app")).toEqual(["name"])
+      void first.binder.bind("app.form.card:title", literal("outer"), "app")
+      void first.binder.bind("app.form.card:title", literal("inner"), "app.form")
+      void second.binder.bind("app.form.card:title", literal("inner"), "app.form")
+      void second.binder.bind("app.form.card:title", literal("outer"), "app")
+
+      expect(first.state.getValue("app.form.card:title")).toBe("outer")
+      expect(second.state.getValue("app.form.card:title")).toBe("outer")
     })
 
-    it("then activates the target of a converted binding, which reaches no state edge", async () => {
-      const { binder } = createBinder()
-      const activated: string[] = []
+    it("then hands the property to the inner binding once the enclosing one is unbound", () => {
+      const { binder, state } = createBinder()
 
-      binder.endpointActivated.on("Input", (_fqComponentName, localPath) => activated.push(localPath))
-      await binder.bind("Input:click", createUpperBinding("name", ["Upper"]), "app")
+      state.setValue("app.form:name", "inner")
+      void binder.bind("app.form.card:title", literal("outer"), "app")
+      void binder.bind("app.form.card:title", { type: "state", value: "name" }, "app.form")
+      binder.unbind("app.form.card:title", "app")
 
-      expect(activated).toEqual(["click"])
+      expect(state.getValue("app.form.card:title")).toBe("inner")
+      expect(state.isInterested("app.form:name")).toBeTrue()
     })
 
-    it("then a literal write reaches no component endpoint", () => {
-      const { binder } = createBinder()
+    it("then leaves the enclosing binding in place when the inner one is unbound", () => {
+      const { binder, state } = createBinder()
 
-      void binder.bind("Card:title", { type: "literal", value: '"hi"' }, "app")
+      state.setValue("app:name", "outer")
+      void binder.bind("app.form.card:title", { type: "state", value: "name" }, "app")
+      void binder.bind("app.form.card:title", literal("inner"), "app.form")
+      binder.unbind("app.form.card:title", "app.form")
+      state.setValue("app:name", "changed")
 
-      expect(binder.getActiveEndpoints("Card")).toEqual([])
+      expect(state.getValue("app.form.card:title")).toBe("changed")
     })
 
-    it("then keeps an endpoint active while another binding still reaches it", async () => {
-      const { binder } = createBinder()
-      const deactivated: string[] = []
+    it("then keeps every capture of an event field active, one per scope", () => {
+      const { binder, state } = createBinder()
 
-      binder.endpointDeactivated.on("app", (_fqComponentName, localPath) => deactivated.push(localPath))
+      void binder.bind("app.form.card:click.x", { type: "state", value: "outerX" }, "app")
+      void binder.bind("app.form.card:click.x", { type: "state", value: "innerX" }, "app.form")
+      state.emitEvent("app.form.card:click", { x: 5 })
 
-      await binder.bind("Card:title", createUpperBinding("name", ["Upper"]), "app")
-      await binder.bind("Card:label", createUpperBinding("name", ["Upper"]), "app")
+      expect(state.getValue("app:outerX")).toBe(5)
+      expect(state.getValue("app.form:innerX")).toBe(5)
 
-      binder.unbind("Card:title")
-      expect(deactivated).toEqual([])
+      binder.unbind("app.form.card:click.x", "app.form")
+      state.emitEvent("app.form.card:click", { x: 6 })
 
-      binder.unbind("Card:label")
-      expect(deactivated).toEqual(["name"])
+      expect(state.getValue("app:outerX")).toBe(6)
+      expect(state.getValue("app.form:innerX")).not.toBe(6)
+    })
+  })
+
+  describe("given a binding writing its target's value itself", () => {
+    const literal = (value: unknown): IBindingExpression => ({ type: "literal", value: JSON.stringify(value) })
+
+    const bindings: [string, IBindingExpression, unknown][] = [
+      ["a literal", literal("hi"), "hi"],
+      ["a dictionary", { type: "dictionary", value: "Labels.hi" }, "dict:Labels.hi"],
+      ["a config", { type: "config", value: "Sizes.size" }, "cfg:Sizes.size"],
+      ["a converted state", { type: "state", value: "name", converters: ["Upper"] }, "BOB"],
+    ]
+
+    for (const [kind, binding, value] of bindings) {
+      describe(`when ${kind} binding is unbound`, () => {
+        it("then the value leaves the state with it", async () => {
+          const { binder, state } = createBinder()
+
+          state.setValue("app:name", "bob")
+          await binder.bind("app.card:title", binding, "app")
+
+          expect(state.getValue("app.card:title")).toBe(value)
+
+          binder.unbind("app.card:title", "app")
+
+          expect(state.getValue("app.card:title")).toBeUndefined()
+        })
+      })
+
+      describe(`when the last reader of ${kind} binding's target goes`, () => {
+        it("then the value stays while the binding does", async () => {
+          const { binder, state } = createBinder()
+
+          state.setValue("app:name", "bob")
+          await binder.bind("app.card:title", binding, "app")
+          await binder.bind("app.card.label:text", { type: "state", value: "title" }, "app.card")
+          binder.unbind("app.card.label:text", "app.card")
+
+          expect(state.getValue("app.card:title")).toBe(value)
+        })
+      })
+    }
+  })
+
+  describe("given a target bound at its node", () => {
+    it("then binds, rebinds and unbinds it as at its path", async () => {
+      const { binder, state } = createBinder()
+      const target = state.openNode("app", "b")
+
+      state.setValue(joinFQPropertyName("app", "a"), 3)
+      await binder.bindNode(target, { type: "state", value: "a" }, "app")
+
+      expect(state.readNode(target)).toBe(3)
+
+      await binder.rebindNode(target, { type: "state", value: "a" }, "app")
+      state.setValue(joinFQPropertyName("app", "a"), 4)
+
+      expect(state.getValue("app:b")).toBe(4)
+
+      binder.unbindNode(target, "app")
+      state.setValue(joinFQPropertyName("app", "a"), 5)
+
+      expect(state.getValue("app:b")).toBeUndefined()
+      expect(state.isInterested(joinFQPropertyName("app", "a"))).toBeFalse()
     })
 
-    it("then reports endpoints already live to a component built after them", async () => {
-      const { binder } = createBinder()
+    it("then binding it to another path in the same scope moves it there, two-way, letting go of the old path", () => {
+      const { binder, state } = createBinder()
+      const target = state.openNode("app", "item")
 
-      await binder.bind("Card:title", createUpperBinding("name", ["Upper"]), "app")
-      expect(binder.getActiveEndpoints("Card")).toEqual(["title"])
+      state.retain(joinFQPropertyName("app", "items"))
+      state.setValue(joinFQPropertyName("app", "items"), [{ n: 1 }, { n: 2 }])
+      void binder.bindNode(target, { type: "state", value: "items.0" }, "app")
+      void binder.bindNode(target, { type: "state", value: "items.1" }, "app")
 
-      binder.unbind("Card:title")
-      expect(binder.getActiveEndpoints("Card")).toEqual([])
+      expect(state.readNode(target)).toEqual({ n: 2 })
+
+      state.writeNode(target, { n: 3 })
+
+      expect(state.getValue(joinFQPropertyName("app", "items"))).toEqual([{ n: 1 }, { n: 3 }])
+
+      state.setValue(joinFQPropertyName("app", "items.0"), { n: 4 })
+
+      expect(state.readNode(target)).toEqual({ n: 3 })
+
+      binder.unbindNode(target, "app")
+
+      expect(state.isInterested(joinFQPropertyName("app", "items.0"))).toBeFalse()
+      expect(state.isInterested(joinFQPropertyName("app", "items.1"))).toBeFalse()
     })
 
-    it("then holds an endpoint through a rebind, across the async resolve of the new parameters", async () => {
-      const { binder } = createBinder()
-      const events: string[] = []
+    it("then binding it to another literal in the same scope writes the new value, telling its watchers", () => {
+      const { binder, state } = createBinder()
+      const target = state.openNode("app", "index")
+      const seen: unknown[] = []
 
-      binder.endpointActivated.on("Input", (_fqComponentName, localPath) => events.push(`+${localPath}`))
-      binder.endpointDeactivated.on("Input", (_fqComponentName, localPath) => events.push(`-${localPath}`))
+      state.changed.on("app:index", (_fq, value) => seen.push(value))
+      void binder.bindNode(target, { type: "literal", value: "0" }, "app")
+      void binder.bindNode(target, { type: "literal", value: "1" }, "app")
+      void binder.bindNode(target, { type: "literal", value: "1" }, "app")
 
-      // A dictionary source is dimension-sensitive, so a dimension switch
-      // re-establishes this binding - the event must not lapse in between.
-      const binding: IBindingExpression = { type: "dictionary", value: "D.hi", converters: ["Upper"] }
-
-      await binder.bind("Input:click.type", binding, "app")
-      expect(events).toEqual(["+click.type"])
-
-      void binder.rebind("Input:click.type", binding, "app")
-      expect(binder.getActiveEndpoints("Input")).toEqual(["click.type"])
-
-      await flush()
-      expect(events).toEqual(["+click.type"])
-      expect(binder.getActiveEndpoints("Input")).toEqual(["click.type"])
+      expect(state.readNode(target)).toBe(1)
+      expect(seen).toEqual([0, 1])
     })
 
-    it("then releases only the endpoints a rebind leaves behind, acquiring the arrivals first", async () => {
-      const { binder } = createBinder()
-      const scope: string[] = []
-      const target: string[] = []
+    it("then a converter's record follows its parameters and parses back into its source", () => {
+      const { binder, state } = createBinder()
+      const target = state.openNode("app", "m")
 
-      binder.endpointActivated.on("app", (_fqComponentName, localPath) => scope.push(`+${localPath}`))
-      binder.endpointDeactivated.on("app", (_fqComponentName, localPath) => scope.push(`-${localPath}`))
-      binder.endpointActivated.on("Card", (_fqComponentName, localPath) => target.push(`+${localPath}`))
-      binder.endpointDeactivated.on("Card", (_fqComponentName, localPath) => target.push(`-${localPath}`))
+      state.setValue(joinFQPropertyName("app", "n"), 5)
+      void binder.bindNode(target, { type: "state", value: "n", converters: ["SyncDouble"] }, "app")
 
-      await binder.bind("Card:title", createUpperBinding("a", ["Upper"]), "app")
-      await binder.bind("Card:title", createUpperBinding("b", ["Upper"]), "app")
+      state.setValue(joinFQPropertyName("app", "n"), 6)
 
-      expect(scope).toEqual(["+a", "+b", "-a"])
-      expect(target).toEqual(["+title"])
+      expect(state.readNode(target)).toBe(12)
+
+      state.writeNode(target, 30)
+
+      expect(state.getValue(joinFQPropertyName("app", "n"))).toBe(15)
+
+      binder.unbindNode(target, "app")
+
+      expect(state.isInterested(joinFQPropertyName("app", "n"))).toBeFalse()
     })
 
-    it("then releases the endpoints of a binding replaced by a literal", () => {
-      const { binder } = createBinder()
+    it("then a record below its scope's root reads its parameters at their nodes, looking no name up", () => {
+      const { binder, state } = createBinder()
+      const root = state.openRoot("app")
+      const target = state.openNode("Card", "m")
+      const factor = state.openNodeIn(root, "k")
 
-      void binder.bind("Card:title", { type: "state", value: "name" }, "app")
-      expect(binder.getActiveEndpoints("app")).toEqual(["name"])
+      state.retainNode(factor)
+      state.setValue(joinFQPropertyName("app", "n"), 5)
+      state.setValue(joinFQPropertyName("app", "k"), 2)
+      void binder.bindNode(target, { type: "state", value: "n", converters: ["SyncScale(factor: k)"] }, "app", root)
 
-      void binder.bind("Card:title", { type: "literal", value: '"hi"' }, "app")
-      expect(binder.getActiveEndpoints("app")).toEqual([])
-      expect(binder.getActiveEndpoints("Card")).toEqual([])
+      const lookups = [
+        spyOn(state, "findInterestNode").and.callThrough(),
+        spyOn(state, "findInterestNodeAt").and.callThrough(),
+        spyOn(state, "getValue").and.callThrough(),
+      ]
+
+      state.writeNode(factor, 3)
+
+      expect(state.readNode(target)).toBe(15)
+      lookups.forEach((lookup) => expect(lookup).not.toHaveBeenCalled())
+
+      binder.unbindNode(target, "app")
+      state.releaseNode(factor)
+      state.closeRoot(root)
+
+      expect(state.isInterested(joinFQPropertyName("app", "n"))).toBeFalse()
+    })
+
+    it("then gives each target its own copy of an object literal", () => {
+      const { binder, state } = createBinder()
+      const binding: IBindingExpression = { type: "literal", value: '{"a":1}' }
+
+      void binder.bind("app:x", binding, "app")
+      void binder.bind("app:y", binding, "app")
+
+      expect(state.getValue("app:x")).toEqual({ a: 1 })
+      expect(state.getValue("app:x")).not.toBe(state.getValue("app:y"))
     })
   })
 })

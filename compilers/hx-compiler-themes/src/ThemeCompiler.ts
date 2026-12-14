@@ -1,5 +1,6 @@
 import { BlockCompiler, ICompilerOptions } from "@heleonix/hx-compiler-core"
 import type { IBlock, IBlockDocument, IBlockNode, IFrontmatterDocument } from "@heleonix/hx-compiler-core"
+import { findStyleDeclaration, setStyleDeclaration } from "@heleonix/hx-language"
 import type {
   DimensionUsage,
   IDimension,
@@ -153,9 +154,11 @@ function register<T>(target: Record<string, T>, artifact: string, name: string, 
 }
 
 function computeFontFaceIdentity(descriptors: IStyleDeclarations): string {
-  return FONT_FACE_IDENTITY.filter((name) => name in descriptors)
-    .map((name) => `${name}: ${normalizeDescriptor(descriptors[name])}`)
-    .join("; ")
+  return FONT_FACE_IDENTITY.flatMap((name) => {
+    const value = findStyleDeclaration(descriptors, name)
+
+    return value === undefined ? [] : [`${name}: ${normalizeDescriptor(value)}`]
+  }).join("; ")
 }
 
 function normalizeDescriptor(value: string): string {
@@ -168,11 +171,11 @@ function normalizeDescriptor(value: string): string {
 }
 
 function collectDeclarations(nodes: IBlockNode[]): IStyleDeclarations {
-  const declarations: IStyleDeclarations = {}
+  const declarations: IStyleDeclarations = []
 
   for (const node of nodes) {
     if (node.kind === "declaration") {
-      declarations[node.name] = node.value
+      setStyleDeclaration(declarations, node.name, node.value)
     }
   }
 

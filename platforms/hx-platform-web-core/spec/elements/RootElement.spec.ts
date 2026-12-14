@@ -50,6 +50,25 @@ describe("RootElement", () => {
     expect(sheet.textContent).toBe("a {}")
   })
 
+  it("then appends a sheet's style element with its first rule, and writes each rule into it at its position", () => {
+    const rootElement = new RootElement(document)
+    const element = new FakeNode("main")
+
+    rootElement.attach(element)
+
+    const sheet = rootElement.createSheet()
+
+    sheet.deleteRule(0)
+
+    expect(element.children.length).toBe(0)
+
+    sheet.insertRules(["b {}"], 0)
+    sheet.insertRules(["a {}"], 0)
+    sheet.deleteRule(1)
+
+    expect(element.children.map((child) => [child.tag, child.rules])).toEqual([["style", ["a {}"]]])
+  })
+
   it("then removes on clear the variables and sheets it published on the root element", () => {
     const rootElement = new RootElement(document)
     const element = new FakeNode("main")

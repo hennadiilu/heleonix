@@ -1,3 +1,4 @@
+import { mergeStyleDeclarationRecords, mergeStyleKeyframes } from "@heleonix/hx-language"
 import type { DimensionUsage, IDimension, IThemeDefinition } from "@heleonix/hx-language"
 import { Merger } from "@heleonix/hx-utils"
 import { DefinitionLoader } from "../definitions/DefinitionLoader"
@@ -11,11 +12,15 @@ export class ThemeDefinitionLoader extends DefinitionLoader<IThemeDefinition> {
 
   private readonly themeNames = new Set<string>()
 
+  // Each theme a load settled with, by name and dimension - `null` for none.
+  private readonly loadedThemes = new Map<string, IThemeDefinition | null>()
+
   public override clear(): void {
     super.clear()
 
     this.themes.clear()
     this.themeNames.clear()
+    this.loadedThemes.clear()
   }
 
   public override async warm(): Promise<void> {
@@ -31,9 +36,23 @@ export class ThemeDefinitionLoader extends DefinitionLoader<IThemeDefinition> {
 
     this.themeNames.add(name)
 
-    return this.share(this.themes, `${name}.${dimensionKey}`, () =>
-      this.resolveTheme(name, dimension, dimensionKey, []),
+    const key = `${name}.${dimensionKey}`
+
+    return this.share(this.themes, key, () =>
+      this.resolveTheme(name, dimension, dimensionKey, []).then((theme) => {
+        if (this.themes.has(key)) {
+          this.loadedThemes.set(key, theme ?? null)
+        }
+
+        return theme
+      }),
     )
+  }
+
+  // The theme loaded for the current dimension: `null` for none, `undefined`
+  // until it loaded.
+  public findLoadedTheme(name: string): IThemeDefinition | null | undefined {
+    return this.loadedThemes.get(`${name}.${this.dimensions.currentKey}`)
   }
 
   protected mergeDeeply(base: IThemeDefinition | undefined, extension: IThemeDefinition): IThemeDefinition {
@@ -46,15 +65,15 @@ export class ThemeDefinitionLoader extends DefinitionLoader<IThemeDefinition> {
     Merger.mergeDeeply(result.tokens, extension.tokens)
 
     if (extension.keyframes) {
-      result.keyframes = Merger.mergeDeeply(result.keyframes ?? {}, extension.keyframes)
+      result.keyframes = mergeStyleKeyframes(result.keyframes, extension.keyframes)
     }
 
     if (extension.fontFaces) {
-      result.fontFaces = Merger.mergeDeeply(result.fontFaces ?? {}, extension.fontFaces)
+      result.fontFaces = mergeStyleDeclarationRecords(result.fontFaces, extension.fontFaces)
     }
 
     if (extension.counterStyles) {
-      result.counterStyles = Merger.mergeDeeply(result.counterStyles ?? {}, extension.counterStyles)
+      result.counterStyles = mergeStyleDeclarationRecords(result.counterStyles, extension.counterStyles)
     }
 
     return result

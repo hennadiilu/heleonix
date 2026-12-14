@@ -7,7 +7,6 @@ import {
   DICTIONARY_ENTRY_SEPARATOR,
   DICTIONARY_REF_PREFIX,
   EXPRESSION_PATTERN,
-  IDENTIFIER_PATTERN,
   NAME_ATTRIBUTE,
   REFERENCE_SEPARATORS,
   ROOT_TAG,
@@ -30,16 +29,12 @@ import { IRawOccurrence } from "./IRawOccurrence"
 import { OccurrenceRole } from "./OccurrenceRole"
 import { computeLineStarts } from "./computeLineStarts"
 
-// Inline component name declared by a leading comment, e.g. `<!--CustomAddButton-->`.
-// Mirrors the pattern used while indexing in WorkspaceDefinitionSource.
-const COMPONENT_COMMENT = new RegExp(`<!--\\s*(${IDENTIFIER_PATTERN}(?:\\.${IDENTIFIER_PATTERN})*)`, "g")
-
 export function collectOccurrences(filePath: string, source: string, parsed: IParsedFile): IFileOccurrences {
   const raw: IRawOccurrence[] = []
   const name = extractDefinitionName(filePath)
 
   if (parsed.kind === "component") {
-    collectComponent(name, source, parsed.scan, raw)
+    collectComponent(name, parsed.scan, raw)
   } else if (parsed.kind === "dictionary") {
     collectDictionary(name, parsed.body, parsed.bodyStart, parsed.entries, raw)
   } else if (parsed.kind === "config") {
@@ -59,9 +54,7 @@ export function collectOccurrences(filePath: string, source: string, parsed: IPa
 
 // --- Components (*.hxm) -------------------------------------------------------
 
-function collectComponent(fileName: string, source: string, scan: IXmlScan, raw: IRawOccurrence[]): void {
-  // References and internal state attribute to every component the file declares
-  // (its base name plus each `<!--Name-->`), matching WorkspaceDefinitionSource.
+function collectComponent(fileName: string, scan: IXmlScan, raw: IRawOccurrence[]): void {
   const componentNames = [fileName]
 
   // Bindings inside an inline `<target:Component>` override belong to that
@@ -71,21 +64,6 @@ function collectComponent(fileName: string, source: string, scan: IXmlScan, raw:
     const owner = findScopeOwnerAt(offset, scopes)
 
     return owner ? [owner] : componentNames
-  }
-
-  COMPONENT_COMMENT.lastIndex = 0
-  let match: RegExpExecArray | null
-
-  while ((match = COMPONENT_COMMENT.exec(source)) !== null) {
-    const nameStart = match.index + match[0].indexOf(match[1])
-    raw.push({
-      kind: "component",
-      role: "definition",
-      name: match[1],
-      start: nameStart,
-      end: nameStart + match[1].length,
-    })
-    componentNames.push(match[1])
   }
 
   // The file's default component has no explicit declaration; anchor it at the

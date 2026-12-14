@@ -1,3 +1,5 @@
 <Component>
-  <DemoForm name="form" greeting:Component="FancyGreeting" />
+  <DemoForm name="form" greeting:Component="FancyGreeting" greeting.label:title={@Sandbox.greetingTitle} />
+  <Feed name="feed" />
+  <Chat name="chat" />
 </Component>

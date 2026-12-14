@@ -56,6 +56,35 @@ export const Errors = {
     code: "HX_CORE_0205",
     ...(DEV && { message: "The '{0}' component belongs to an application run that has already stopped." }),
   },
+  invalidEventName: {
+    code: "HX_CORE_0206",
+    ...(DEV && { message: "The '{0}' Raise has no valid event name to raise: '{1}' is not an identifier." }),
+  },
+  invalidHandledEvent: {
+    code: "HX_CORE_0207",
+    ...(DEV && {
+      message:
+        "The '{0}' OnRaising has no valid event to handle: '{1}' is not an event path like 'saved', 'add:click' or '**.button:click'.",
+    }),
+  },
+  invalidPropertyPath: {
+    code: "HX_CORE_0208",
+    ...(DEV && {
+      message:
+        "The '{0}' {1} has no valid property: '{2}' is not a property path like 'count', 'user.name' or 'card:title'.",
+    }),
+  },
+  invalidActionName: {
+    code: "HX_CORE_0209",
+    ...(DEV && { message: "The '{0}' Execute has no valid action to execute: '{1}' is not an identifier." }),
+  },
+  invalidListKey: {
+    code: "HX_CORE_0210",
+    ...(DEV && {
+      message:
+        "The '{0}' List cannot tell an item apart by its key '{1}': each item needs a string or number key of its own, without '.' or ':'.",
+    }),
+  },
 
   // Dictionary errors 0300-0399
   dictionaryDefinitionProviding: {
@@ -94,6 +123,13 @@ export const Errors = {
     code: "HX_CORE_0700",
     ...(DEV && { message: "The '{0}' action is unknown (probably it was not provided)." }),
   },
+  unwritableActionParameter: {
+    code: "HX_CORE_0701",
+    ...(DEV && {
+      message:
+        "The '{0}' action wrote '{1}', an input: only a parameter its Execute binds to a state path is written back.",
+    }),
+  },
 
   // Service errors 0800-0899
   unknownService: {
@@ -123,5 +159,20 @@ export const Errors = {
   themeBaseCycle: {
     code: "HX_CORE_1001",
     ...(DEV && { message: "Themes are built on each other in a cycle: {0}." }),
+  },
+
+  // Style errors 1100-1199
+  invalidQualifierEvent: {
+    code: "HX_CORE_1100",
+    ...(DEV && {
+      message: "The '{0}' style qualifier has no valid event: '{1}' is not an event path like 'saved' or 'add:click'.",
+    }),
+  },
+  invalidQualifierProperty: {
+    code: "HX_CORE_1101",
+    ...(DEV && {
+      message:
+        "The '{0}' style qualifier has no valid property: '{1}' is not a property path like 'count', 'user.name' or 'card:title'.",
+    }),
   },
 } as const satisfies Record<string, IErrorInfo>

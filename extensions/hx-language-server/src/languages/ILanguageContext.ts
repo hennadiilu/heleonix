@@ -5,7 +5,5 @@ import type { IAnalyzerSnapshot } from "../analysis/IAnalyzerSnapshot"
 export interface ILanguageContext extends IAnalyzerSnapshot {
   index: DefinitionIndex
 
-  unknownReferenceSeverity: DiagnosticSeverity | undefined
-
   unusedEntrySeverity: DiagnosticSeverity | undefined
 }

@@ -22,5 +22,6 @@ describe("mapStyleValueSources", () => {
 
     expect(mapStyleValueSources('"a \\" {x}" {} b', map)).toBe('"a \\" {[x]}" {} b')
     expect(mapStyleValueSources("1px solid red", map)).toBe("1px solid red")
+    expect(mapStyleValueSources("'unclosed", map)).toBe("'unclosed")
   })
 })

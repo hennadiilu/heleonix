@@ -95,7 +95,7 @@ usage: override
   comments
   here
   */
-  "OkOrCancel": "Hi {username}! Are you {@Ok} or {@BaseControls.Cancel}?"
+  "OkOrCancel": "Hi {username}! Are you {@Buttons.Ok} or {@BaseControls.Cancel}?"
 }
 ```
 
@@ -113,7 +113,7 @@ Compiled into:
     "Add": "Add",
     "Remove": "Remove",
     "Ok": "OK {usertitle}",
-    "OkOrCancel": "Hi {username}! Are you {@Ok} or {@BaseControls.Cancel}?"
+    "OkOrCancel": "Hi {username}! Are you {@Buttons.Ok} or {@BaseControls.Cancel}?"
   }
 }
 ```
@@ -145,6 +145,11 @@ Compiled into:
   }
 }
 ```
+
+An entry's references and parameters are checked by builds and editors: a `{@Dictionary.entry}` no dictionary has is
+an error (`HX_ANALYZER_0002`), and a `{param}` reads the state of the templates reading the entry - one none of them
+has is reported (`HX_ANALYZER_0027`, a warning), a control path (`{card:title}`) naming a control none of them
+builds as well (`HX_ANALYZER_0026`, a warning).
 
 ### CONFIGS (Mergeable): \*.hxc
 
@@ -191,11 +196,51 @@ sidecars: metadata's consumers always need the whole package index, and one arti
           "isFunction": false,
         },
       ],
+      // what its template builds in its own scope, which an override on a usage of it can target, and what each
+      // part is given, typed as the template's state types it
+      "parts": [
+        {
+          "tag": "Row",
+          "name": "first",
+          "props": [{ "name": "label", "optional": false, "kind": "string", "isFunction": false }],
+          "overrides": { "label": "FancyLabel" },
+        },
+      ],
+    },
+    {
+      // a programmatic component's type parameters, inferred at each usage from what it binds
+      "name": "List",
+      "dimension": {},
+      "typeParameters": ["T"],
+      "props": [
+        {
+          "name": "items",
+          "optional": false,
+          "kind": "array",
+          "element": { "kind": "unknown", "parameter": "T" },
+          "isFunction": false,
+        },
+      ],
+      "parts": [
+        {
+          "tag": "Item",
+          "props": [{ "name": "item", "optional": false, "kind": "unknown", "parameter": "T", "isFunction": false }],
+        },
+      ],
     },
   ],
-  // converter/action contracts from discovered TypeScript classes: name + resolved params
+  // events every component of the manifest raises besides its own `events` - the global event handlers
+  // native elements share, listed once rather than per element
+  "events": [{ "name": "click", "optional": true, "kind": "object", "isFunction": false }],
+  // converter/action contracts from discovered TypeScript classes: name + resolved params; a converter's value and
+  // result types too, when its TValue/TReturn say more than `unknown`
   "converters": [
-    { "name": "Truncate", "params": [{ "name": "length", "optional": false, "kind": "number", "isFunction": false }] },
+    {
+      "name": "Truncate",
+      "params": [{ "name": "length", "optional": false, "kind": "number", "isFunction": false }],
+      "value": { "kind": "string" },
+      "result": { "kind": "string" },
+    },
   ],
   "actions": [
     { "name": "Submit", "params": [{ "name": "id", "optional": false, "kind": "number", "isFunction": false }] },
@@ -205,10 +250,38 @@ sidecars: metadata's consumers always need the whole package index, and one arti
 
 - Every section is optional; consumers read the facets they understand. `schemaVersion` is first so consumers can
   detect incompatible manifests.
+- A component's events are named as they are bound, without an `on` prefix: `click.clientX={x}`,
+  `<OnRaising event="add:click">`. Editors complete them apart from props - as captures, as reads of a control, and as
+  the event a handler handles.
 - **Member facts** (`props`/`events`/`params` entries) are resolved from the TypeScript types at the _producing_
-  package's build time — `{ name, optional, kind, enumValues?, isFunction, readonly?, docs? }` where `kind` is one of
-  `string | number | boolean | enum | object | array | unknown`. Shipping resolved facts (not raw type text) lets a
-  consuming package validate usages without re-resolving the library's TypeScript sources.
+  package's build time — `{ name, optional, kind, enumValues?, members?, open?, element?, parameter?, isFunction,
+readonly?, role?, docs? }` where `kind` is one of `string | number | boolean | enum | object | array | unknown`. They
+  are recursive: an object's `members` and an array's `element` are facts in turn (`open` marks an object taking
+  members it does not name), down to a depth and never into a library type such as `Date`, which stays an opaque
+  `object`. `parameter` names the type parameter a generic contract leaves open (`T`). Shipping resolved facts (not raw
+  type text) lets a consuming package validate usages without re-resolving the library's TypeScript sources.
+- `role` is what a member's text stands for, from the type it is declared with: static text naming something -
+  `StatePath` → `statePath`, `StateTarget` → `stateTarget`, `EventPath` → `eventPath`, `EventName` → `eventName`,
+  `StatePattern` → `statePattern`, `EventPattern` → `eventPattern`, `ActionName` → `actionName` (see _Statements and
+  handlers_) - a style qualifier's `BindingSource` → `bindingSource`, a `{...}` source or literal text (see _Styles_) -
+  or what a handler writes of an occurrence it handles, `HandledValue` → `handledValue`, typed by what its pattern
+  reaches. A component entry's `statement: true` / `handler: true` mark a class extending `Statement` / `Handler`.
+  Builds and editors check and complete by these facts alone, never by a tag name, so a package's own statements and
+  handlers are checked like the framework's.
+- hx-core ships its builtins' contracts the same way, in its own `hx.meta.json` generated at its build, so every package
+  depending on it checks `<If>`, `<List>`, `<Item>`, `<Raise>`, `<Update>`, `<Execute>`, `<OnRaising>`, `<OnUpdating>`
+  as it checks any component, and `@hx-if`, `@hx-on-raising`, `@hx-on-updating` as it checks any style qualifier
+  (`qualifiers`, a pulse qualifier's entry marked `pulse: true`). Their names are reserved: a component file named like one, `Item.hxm` or
+  `List.en-US.hxm`, would take the builtin's place in every template, so the analyzer rejects it (`HX_ANALYZER_0022`).
+- Every template has a component entry, a contract or not: without `props` and `events` it takes any property, as a
+  template without a header does, while `"props": []` is a contract taking none.
+- `parts` lists each usage a template builds in its own scope - `{ tag, name?, props?, overrides? }`, `props` what the
+  usage gives it, typed as the package's analysis types the template's state (left out when the manifest is built
+  without one), `overrides` what each override the usage gives puts in place: a component's name, `""` for nothing, an
+  inline template's parts, or `null` for a dictionary or config entry, which only the running application resolves. A
+  consuming package resolves override targets into the component through it, and types what a component it puts in a
+  part's place receives (see _Component overrides_ and _Typed state_). A programmatic component's `parts` come from its
+  part contracts (`TParts`); one declaring none has no `parts`, and overrides on it go unchecked.
 - Authority is per-facet: contracts validate at error grade, docs never affect compilation — stripping any facet only
   degrades tooling, never behavior.
 - Emitted by the build plugin (`emitMeta: true` -> `hx.meta.json` in `output.path`); sections are sorted so the
@@ -216,7 +289,9 @@ sidecars: metadata's consumers always need the whole package index, and one arti
 - Editors read a package inside the open workspace from its TypeScript sources instead (every `tsconfig.json` project
   there), so its converters, actions, qualifiers and programmatic components are live without a rebuild. A dependency
   linked in from outside the workspace can be read the same way on request; its manifest's
-  `converters`/`actions`/`qualifiers` are then superseded, every other section still applies.
+  `converters`/`actions`/`qualifiers` are then superseded, every other section still applies. What is found about a
+  class's contract - a function in a component's props, a class without `hxName` - shows in its TypeScript source, at
+  the declaration at fault, once its package is analyzed: one of its templates is open, or one of its sources saved.
 - Editors validate a file the way its package's build does: against the package and what it depends on (workspace
   packages read live, installed ones through their manifests) - a library never sees the components, dictionaries,
   converters or theme tokens of the applications using it. Usage-wide facts (find references, unused entries) still
@@ -307,8 +382,8 @@ Syntax rules:
 - **Native CSS spelling for what CSS already has**: pseudo-classes/elements (`:hover`, `::before`), media
   (`@media (...)`), keyframes (`@keyframes`). They are recognized and compiled to platform-neutral signatures.
 - **`@hx-*(named: args)` blocks for framework qualifiers** - concepts CSS has no syntax for: `@hx-if` (property
-  conditions), `@hx-style` (component-scoped rules), and custom ones like `@hx-on-raising`. The `@hx-` namespace never
-  collides with a current or future CSS at-rule.
+  conditions), `@hx-style` (component-scoped rules), `@hx-on-raising` / `@hx-on-updating` (a pulse on an event or a
+  change) and a project's own. The `@hx-` namespace never collides with a current or future CSS at-rule.
 - A block is introduced by a pseudo (`:hover`) or an at-rule (`@media (...)`, `@hx-*(...)`); after an identifier `:`
   begins a declaration and `{` begins a block, so the two never clash.
 - Nesting means AND: `:hover { @media (...) { ... } }` applies on hover AND matching media.
@@ -331,14 +406,14 @@ Syntax rules:
   expressions inside braces — anything more is computed state authored in \*.hxm. On web the runtime toggles a `data-`
   attribute on the root element, selected via `[data-...]` - no class regeneration.
 - `@hx-style(for: path)` scopes declarations to child components, with the same name resolution as in \*.hxm. Each path
-  segment steps one definition level and is either a control name (a specific instance) or a component type (every
+  segment steps one template level - the elements a control stands in add none, so a control inside an element of the
+  template is reached by its own name - and is either a control name (a specific instance) or a component type (every
   instance assignable to that type - is-a matching, so a type also covers components derived from it), so instances and
   types mix freely: `for: add` targets the child named `add`, `for: CustomSubCmpnt.Button` targets all Buttons inside
   the sub-component, `for: some.descendant.Button.text` targets the `text` component inside every Button inside the
   `descendant` inside `some`. A control named the same as a component type at the same level is an error, as in \*.hxm.
-  There is no wildcard token: since every component is-a `Component`, the base type is the wildcard -
-  `@hx-style(for: Component)` targets all first-level child components, and mid-path `for: some.Component.text` targets
-  the `text` inside every child of `some`. Scopes always target component boundaries, never raw DOM
+  `*` stands for every control of a level: `@hx-style(for: *)` targets every component the template builds, whatever
+  elements it stands in, and mid-path `for: some.*.text` targets the `text` inside every control of `some`. Scopes always target component boundaries, never raw DOM
   inside a child.
 - `Children` (the content-projection component) is an ordinary type segment too. `for: Children` targets the components
   projected into this component at its usage site - for `<MyCmpnt><div /><span /><SomeCmpnt /></MyCmpnt>` the `div`,
@@ -349,16 +424,18 @@ Syntax rules:
   dimensions; use CSS reset values (`none`, `unset`, `initial`) to drop inherited declarations.
 - Comments are `/* block */` and `// line` (part of the grammar shared with \*.hxt). Inside quoted strings and balanced
   parens they are value text, not comments - `url(https://...)` and `content: '/*'` are safe.
-- No core qualifier handles events: events are handled in \*.hxm and update properties; styles react to properties via
-  `@hx-if` and `{prop}` bindings, so a style stays a pure function of state and merges cleanly across dimensions.
-  Event-driven styling is possible as an opt-in custom qualifier like `@hx-on-raising` (see Style qualifiers below).
+- A style is a function of state: events are handled in \*.hxm and update properties, and styles react to properties
+  via `@hx-if` and `{prop}` bindings, so a lasting change always comes from state and merges cleanly across dimensions.
+  What an event or a change adds on its own is a passing effect: `@hx-on-raising` and `@hx-on-updating` apply their
+  rules for a pulse, after which the component settles back to the styling its state gives it (see Pulses below).
 - Since CSS cannot concatenate `var()` with a unit, `{someProp}px` compiles to `calc(var(--hx-<hash>) * 1px)`.
 
 Multiple roots (when a component definition has several root elements or components):
 
 - `for` paths resolve against the component's own definition, and roots are part of it: `@hx-style(for: header)`
-  targets the root named `header` itself - it never searches inside each root. Reaching inside a root is an explicit
-  path (`header.menu`), like any other scope path.
+  targets the root named `header` itself. A control inside a root element stands in the same template, so it is reached
+  by its own name (`for: menu`); one inside a root component, through that component (`header.menu`), like any other
+  scope path.
 - Bare top-level declarations (outside any `@hx-style`) apply to every root - this is where common styles live. `{prop}`
   CSS variables and `@hx-if` `data-*` attributes are likewise set on every root, so conditions and bindings behave
   identically on each root.
@@ -366,15 +443,14 @@ Multiple roots (when a component definition has several root elements or compone
   (`@hx-style(for: menu.item)` inside targets `header.menu.item`). A root name that does not exist in the \*.hxm is a
   compile error.
 - A root that is itself a component receives the classes on its own root elements, recursively, per the
-  component-boundary rule. `@hx-style(for: Component)` includes component roots: they are the first-level child components of
-  the definition.
+  component-boundary rule. `@hx-style(for: *)` includes component roots: they are among the components the definition builds.
 - There is no implicit wrapper box around multiple roots: a declaration like `display: flex` applies to each root
   individually, not around them. When a single box is needed, add a wrapper root element in the \*.hxm.
 
 ```xml
 <!-- MyComponent.hxm -->
 <Component>
-    <header name="head">...</header>
+    <Header name="head" />
     <section name="body">...</section>
 </Component>
 ```
@@ -387,14 +463,14 @@ font-family: {$Type.Body.family};
 
 @hx-style(for: head) {
   position: sticky;
+  /* 'item' inside the 'menu' the Header named 'head' builds */
   @hx-style(for: menu.item) { padding: {$Spacing.xs}; }
 }
 
-@hx-style(for: body) {
-  overflow: auto;
-  /* 'text' component inside every Button inside the 'body' root */
-  @hx-style(for: Button.text) { font-size: {$Type.Body.size}; }
-}
+@hx-style(for: body) { overflow: auto; }
+
+/* 'text' inside every Button the template builds - those inside the 'body' section too */
+@hx-style(for: Button.text) { font-size: {$Type.Body.size}; }
 ```
 
 Compiled into (a nested `@hx-style` `for` path resolves relative to its parent, so `menu.item` inside `for: head`
@@ -402,16 +478,18 @@ becomes `head.menu.item`):
 
 ```json
 {
-  "rules": {
-    "": {
-      "color": "{$Colors.Text.default}",
-      "font-family": "{$Type.Body.family}"
-    },
-    "Style(for:head)": { "position": "sticky" },
-    "Style(for:head.menu.item)": { "padding": "{$Spacing.xs}" },
-    "Style(for:body)": { "overflow": "auto" },
-    "Style(for:body.Button.text)": { "font-size": "{$Type.Body.size}" }
-  }
+  "rules": [
+    "",
+    ["color", "{$Colors.Text.default}", "font-family", "{$Type.Body.family}"],
+    "Style(for:head)",
+    ["position", "sticky"],
+    "Style(for:head.menu.item)",
+    ["padding", "{$Spacing.xs}"],
+    "Style(for:body)",
+    ["overflow", "auto"],
+    "Style(for:Button.text)",
+    ["font-size", "{$Type.Body.size}"]
+  ]
 }
 ```
 
@@ -444,12 +522,16 @@ query always produces the same rule key and dimension overlays merge correctly):
 
 ```json
 {
-  "rules": {
-    "Media(query:(max-width:{$Breakpoints.mobile}) and (orientation:landscape))": { "color": "#123" },
-    "Media(query:print)": { "display": "none" },
-    "Media(query:(prefers-color-scheme:dark))": { "background-color": "{$Colors.Bg.inverse}" },
-    "Media(query:(400px <= width <= 700px),print)": { "font-size": "12px" }
-  }
+  "rules": [
+    "Media(query:(max-width:{$Breakpoints.mobile}) and (orientation:landscape))",
+    ["color", "#123"],
+    "Media(query:print)",
+    ["display", "none"],
+    "Media(query:(prefers-color-scheme:dark))",
+    ["background-color", "{$Colors.Bg.inverse}"],
+    "Media(query:(400px <= width <= 700px),print)",
+    ["font-size", "12px"]
+  ]
 }
 ```
 
@@ -479,13 +561,18 @@ Compiled into:
 
 ```json
 {
-  "rules": {
-    "FocusWithin": { "outline": "{$BorderWidths.medium} solid {$Colors.Border.focus}" },
-    "Disabled": { "opacity": "{$Opacity.disabled}" },
-    "NthChild(2n)": { "background-color": "{$Colors.Bg.surfaceSunken}" },
-    "Before": { "content": "'*'", "color": "{$Colors.Roles.Primary.bg}" },
-    "Hover&Before": { "color": "{$Colors.Roles.Primary.bgHovered}" }
-  }
+  "rules": [
+    "FocusWithin",
+    ["outline", "{$BorderWidths.medium} solid {$Colors.Border.focus}"],
+    "Disabled",
+    ["opacity", "{$Opacity.disabled}"],
+    "NthChild(2n)",
+    ["background-color", "{$Colors.Bg.surfaceSunken}"],
+    "Before",
+    ["content", "'*'", "color", "{$Colors.Roles.Primary.bg}"],
+    "Hover&Before",
+    ["color", "{$Colors.Roles.Primary.bgHovered}"]
+  ]
 }
 ```
 
@@ -518,14 +605,68 @@ Compiled into:
 
 ```json
 {
-  "rules": {
-    "If(value:{isSaving})": { "animation": "pulse {$Motion.slow} {$Motion.easeOut} infinite" }
-  },
+  "rules": ["If(value:{isSaving})", ["animation", "pulse {$Motion.slow} {$Motion.easeOut} infinite"]],
   "keyframes": {
     "pulse": {
-      "from": { "transform": "scale(1)" },
-      "50%": { "transform": "scale({pulseScale})" },
-      "to": { "transform": "scale(1)" }
+      "from": ["transform", "scale(1)"],
+      "50%": ["transform", "scale({pulseScale})"],
+      "to": ["transform", "scale(1)"]
+    }
+  }
+}
+```
+
+Pulses:
+
+- `@hx-on-raising(event: path) { ... }` applies its rules for a pulse each time an event is raised, and
+  `@hx-on-updating(property: path) { ... }` each time a property changes - the style-side counterparts of `<OnRaising>`
+  and `<OnUpdating>`, with the same argument named the same way: as static text, the way a binding in the component's
+  template reads it. An event is `saved` for the template's own, `save:click` for an element's, `form.save:click`
+  through a path of controls; a property is `count`, `user.name`, `card:title`. The paths are not binding sources, so
+  they take no braces, and they name controls by name alone: a pulse plays on the component it styles, so the tags and
+  wildcards of `<OnRaising>` and `<OnUpdating>` (see _Handled paths_) have no place in its path. A change of anything inside the property is a change of it; its initial value is not.
+- A pulse lasts as long as the animations and transitions its rules start; then the rules drop and the component settles
+  back to the styling its state gives it. Only the pulse's own animations count - those playing a timeline its rules
+  name, and transitions of properties its rules declare - so anything else running on the element (a spinner) neither
+  holds a pulse nor ends it. A `transition` declared outside the pulse plays both ways: into the pulse's values and back
+  once it ends. An `infinite` animation never ends, so neither does its pulse. A pulse belongs to the element: a style
+  re-applied while it plays - its template restyling as children come and go - leaves it to play on, and a pulse whose
+  rules a dimension switch removed ends a frame later.
+- Rules starting no animation show for a single frame, so the analyzer warns about a pulse whose rules declare no
+  `animation` while its style - in none of its dimension files - declares a `transition` either (`HX_ANALYZER_0028`).
+  An animation disabled under `@media (prefers-reduced-motion: reduce)` ends its pulse a frame later.
+- Occurrences written to the page together make one pulse - a frame shows one state, so a burst of events or writes costs one - and
+  one arriving while a pulse still plays restarts its animations from the start. That is the whole difference from
+  `<OnRaising>`, which handles every raise.
+- A pulse block nests and scopes like any other: `:hover`, `@media`, `@hx-if` and `@hx-style(for: ...)` inside it
+  apply only during the pulse, the last one pulsing the targeted components on the styled component's event.
+- A lasting change belongs in state: handle the event in the template, write the state with `<Update>`, and style it
+  with `@hx-if`.
+
+```css
+@keyframes pop { 50% { transform: scale(1.08); } }
+
+@hx-on-raising(event: save:click) { animation: pop 200ms {$Motion.easeOut}; }
+
+transition: background-color {$Motion.fast};
+@hx-on-updating(property: count) { background-color: {$Colors.Bg.highlight}; }
+```
+
+Compiled into:
+
+```json
+{
+  "rules": [
+    "",
+    ["transition", "background-color {$Motion.fast}"],
+    "OnRaising(event:save:click)",
+    ["animation", "pop 200ms {$Motion.easeOut}"],
+    "OnUpdating(property:count)",
+    ["background-color", "{$Colors.Bg.highlight}"]
+  ],
+  "keyframes": {
+    "pop": {
+      "50%": ["transform", "scale(1.08)"]
     }
   }
 }
@@ -549,7 +690,7 @@ Reusable styling (shared through the theme - see also THEMES for `@keyframes` / 
   theme `@`-blocks, shared visual patterns are components.
 - Global element selectors (resets, universal `box-sizing`, body defaults) are intentionally inexpressible - a scoped
   rule can never leak across a component boundary. The outlets: the application root component's own \*.hxs
-  (inheritable properties like font and color cascade down naturally), `@hx-style(for: Component)` for direct children,
+  (inheritable properties like font and color cascade down naturally), `@hx-style(for: *)` for direct children,
   and the web platform's documented base sheet for true universals.
 
 Style qualifiers:
@@ -565,7 +706,7 @@ conditions. One qualifier can claim many spellings (the pseudo families each cla
   - `Name` with no arguments, `Name(name:value,...)` for named args (sorted, comma-joined), or `Name(value,...)` for
     the positional args of native functional pseudos - and nesting (AND) joins segments with `&`. `:hover` -> `Hover`,
     `@media (...)` -> `Media(query:...)`, `@hx-if(value: {variant}, is: {'primary'})` -> `If(is:{'primary'},value:{variant})`, `@hx-style(for: x.y)` ->
-    `Style(for:x.y)`, `@hx-style(for: Component)` -> `Style(for:Component)`. Rule keys are the merge identity across dimension files,
+    `Style(for:x.y)`, `@hx-style(for: *)` -> `Style(for:*)`. Rule keys are the merge identity across dimension files,
     platform-neutral and free of CSS syntax.
 - Values are opaque and may contain `:` `,` `/` `()` (a media query is `Media(query:(400px <= width <= 700px),print)`,
   an aspect ratio is `16/9`), so keys are read paren-depth-aware: only a top-level `&` separates segments (`&` never
@@ -583,35 +724,45 @@ conditions. One qualifier can claim many spellings (the pseudo families each cla
   - **Syntax highlighting** is grammar-driven and generic: the TextMate/semantic-token grammar tokenizes CSS
     declarations, pseudo selectors and any `@hx-word(args) { }` block, so new qualifiers need no grammar change.
   - **Completion, hover, signature-help and validation** come from the qualifier's `.d.ts` + JSDoc. Its parameters and
-    docs drive arg-name completion and hover text; **branded argument types route each arg to the right existing
-    provider** - `PropertyRef`/`EventRef` reuse the component-state/event path completion (which already understands
-    `ctrl.path:prop` addressing), `ThemeTokenRef` reuses the `{$...}` completion, and string-literal unions (e.g. a
-    custom qualifier's `mode?: "in" | "out"`) give free enum completion. Without a `.d.ts` a custom `@hx-*` still
-    compiles mechanically, but typos surface at runtime instead of in the editor.
+    docs drive arg-name completion and hover text; a `{...}` source in an argument is completed like every source in
+    a style (the component's properties, `{@...}`, `{#...}`, `{$...}`) - an argument declared `BindingSource` says it
+    takes one, or literal text, and hover names that type - the statement marker types (`EventPath`,
+    `StatePath`) complete brace-less static text exactly as a template's `event="..."` and `property="..."` are
+    completed, and string-literal unions (e.g. a custom qualifier's `mode?: "in" | "out"`) give free enum completion
+    inside the braces. Without a `.d.ts` a custom `@hx-*` still compiles mechanically, but typos surface at runtime
+    instead of in the editor.
   - The LSP reads these types the way it already reads `hx-compiler-core` - via built dist types / a generated
     manifest; live TS resolution over the project is an optional upgrade.
 - Qualifiers extend `StyleQualifier<TArgs>` and provide behavior by overriding one or both of its optional hooks:
   - Selector qualifiers (`build`) return the platform's static mapping: on web `Hover` -> `:hover`, `Media(query:...)` ->
     `@media (...)`; another platform maps the same signatures to its own state/viewport mechanisms.
   - Runtime qualifiers (`attach`) attach per component instance: they receive the rule's usage, a binding scope that resolves
-    and watches any `{...}` source relative to the component, and an apply/remove API (toggle a `data-*` attribute,
-    set CSS variables). `@hx-if` is one: it watches the sources its subject and operand read and toggles `data-*`
-    attributes. Attaching may be asynchronous (a dictionary loads on first use); the component mounts only once its
-    initial state is applied.
+    and watches any `{...}` source relative to the component and hears the events its template reads (`listen`), and an
+    effect that opens, closes or pulses the gate its rules sit behind (on the web a `data-hx-*` attribute). `@hx-if`
+    is one: it watches the sources its subject and operand read and keeps its gate open while the condition holds.
+    Attaching may be asynchronous (a dictionary loads on first use); the component mounts only once its initial state
+    is applied.
+  - Pulse qualifiers extend `PulseQualifier<TArgs>`, which does both: it gates the rules and pulses the gate, and a
+    subclass only implements `observe(usage, scope, pulse)` - start observing, call `pulse()` per occurrence, return
+    how to stop. The frame-merging, the restarts and the end come with the base. `@hx-on-raising` and
+    `@hx-on-updating` are two; one pulsing on a timer or on an element entering the view is a few lines more.
 - There is one code path: the definition -> styling generator is a pure isomorphic function over the registered
   qualifiers. It runs at app startup on the client, on the server for SSR, and in Node during build for static CSS
   extraction - "build-time CSS" is the same runtime generator executed early, not a second qualifier API.
 
 Built-in qualifiers ship registered by default: `PseudoQualifier` (every CSS pseudo-class/element), `MediaQualifier`
-(`@media`) and `IfQualifier` (`@hx-if`); `@hx-style` scoping is resolved by the style manager itself. `IfQualifier`
-types its arguments (`value: PropertyRef`, `is`, `isNot`) like any qualifier, so editors read its contract the same way
-as a project's own converters and actions: from TypeScript sources within the workspace, and from an installed
-package's build-generated `hx.meta.json`. Natively spelled qualifiers (`@media`, `:hover`) are never offered as
-`@hx-*`. Not every construct is a qualifier: `@keyframes` emits a named `keyframes` timeline, and the
-`@hx-apply(token: ...);` statement expands declarations at class-generation time - neither produces a rule-key
-segment. A custom qualifier is a runtime class plus its `.d.ts`; e.g. an
-`@hx-on-raising(event: ...)` qualifier that applies a rule group when an event fires is an opt-in - the core stays a
-pure function of state, but the mechanism does not forbid event-driven styling where a consumer accepts the trade-offs.
+(`@media`), `IfQualifier` (`@hx-if`), `OnRaisingQualifier` (`@hx-on-raising`) and `OnUpdatingQualifier`
+(`@hx-on-updating`); `@hx-style` scoping is resolved by the style manager itself. The builtins type their arguments
+like any qualifier - `IfQualifier` `value`, `is`, `isNot` as `BindingSource`; the pulse qualifiers `event: EventPath` and
+`property: StatePath`, the marker types statements use - so editors read their contracts the same way as a project's
+own converters and actions: from TypeScript sources within the workspace, and from an installed package's
+build-generated `hx.meta.json` (hx-core's own lists them, a pulse qualifier's entry marked `pulse: true`). An argument
+typed with a marker is static text, completed and checked as in a template: `event: save:` offers the element's events,
+an invalid path is an error (`HX_ANALYZER_0108`/`0109`), and a property the component's state lacks is a warning
+(`HX_ANALYZER_0104`). Natively spelled qualifiers (`@media`, `:hover`) are never offered as `@hx-*`. Not every construct
+is a qualifier: `@keyframes` emits a named `keyframes` timeline, and the `@hx-apply(token: ...);` statement expands
+declarations at class-generation time - neither produces a rule-key segment. A custom qualifier is a runtime class plus
+its `.d.ts`.
 
 MyComponent.hxs
 MyComponent.customer1.hxs
@@ -646,43 +797,49 @@ box-shadow: 10px {someProp}px {$Colors.Roles.Primary.bg};
   @media (max-width: 600px) { color: #123; }
 }
 
-/* all first-level child components */
-@hx-style(for: Component) {
+/* every component this component's template builds */
+@hx-style(for: *) {
   background-color: {$Colors.Roles.Primary.bg};
   @media (max-width: 600px) { color: #123; }
 }
 ```
 
-Compiled into rules keyed by a canonical qualifier signature (`""` root, `Hover`, `Media(query:...)`,
-`If(value:{property})` / `If(is:{'member'},value:{property})`, `Style(for:component.path)` scope, `Style(for:Component)` all first-level children,
-joined with `&` for AND; no CSS syntax in definitions), so dimension overlays merge per-declaration with the same
-deep-merge as dictionaries and configs:
+Compiled into rules, each a canonical qualifier signature followed by its declarations (`""` root, `Hover`, `Media(query:...)`,
+`If(value:{property})` / `If(is:{'member'},value:{property})`, `Style(for:component.path)` scope, `Style(for:*)` all first-level children,
+joined with `&` for AND; no CSS syntax in definitions), so dimension overlays merge per rule and per declaration, a
+rule or property written again keeping its place:
 
 ```json
 {
   "name": "MyComponent",
   "dimension": {},
   "usage": "override",
-  "rules": {
-    "": {
-      "width": "8px",
-      "box-shadow": "10px {someProp}px {$Colors.Roles.Primary.bg}"
-    },
-    "Hover": {
-      "padding": "{$Spacing.xs}",
-      "background-color": "{$Colors.Roles.Primary.bgHovered}"
-    },
-    "Visited": { "background-color": "red" },
-    "Media(query:(max-width:{$Breakpoints.mobile}))": { "width": "4px" },
-    "If(value:{isInvalid})": { "border-color": "{$Colors.Border.danger}" },
-    "Hover&Media(query:(max-width:600px))": { "color": "#123" },
-    "Style(for:CustomSubCmpnt.Button)": { "background-color": "{$Colors.Roles.Primary.bg}" },
-    "Style(for:CustomSubCmpnt.Button)&Media(query:(max-width:600px))": { "color": "#123" },
-    "Style(for:some.descendant)": { "background-color": "{$Colors.Roles.Primary.bg}" },
-    "Style(for:some.descendant)&Media(query:(max-width:600px))": { "color": "#123" },
-    "Style(for:Component)": { "background-color": "{$Colors.Roles.Primary.bg}" },
-    "Style(for:Component)&Media(query:(max-width:600px))": { "color": "#123" }
-  }
+  "rules": [
+    "",
+    ["width", "8px", "box-shadow", "10px {someProp}px {$Colors.Roles.Primary.bg}"],
+    "Hover",
+    ["padding", "{$Spacing.xs}", "background-color", "{$Colors.Roles.Primary.bgHovered}"],
+    "Visited",
+    ["background-color", "red"],
+    "Media(query:(max-width:{$Breakpoints.mobile}))",
+    ["width", "4px"],
+    "If(value:{isInvalid})",
+    ["border-color", "{$Colors.Border.danger}"],
+    "Hover&Media(query:(max-width:600px))",
+    ["color", "#123"],
+    "Style(for:CustomSubCmpnt.Button)",
+    ["background-color", "{$Colors.Roles.Primary.bg}"],
+    "Style(for:CustomSubCmpnt.Button)&Media(query:(max-width:600px))",
+    ["color", "#123"],
+    "Style(for:some.descendant)",
+    ["background-color", "{$Colors.Roles.Primary.bg}"],
+    "Style(for:some.descendant)&Media(query:(max-width:600px))",
+    ["color", "#123"],
+    "Style(for:*)",
+    ["background-color", "{$Colors.Roles.Primary.bg}"],
+    "Style(for:*)&Media(query:(max-width:600px))",
+    ["color", "#123"]
+  ]
 }
 ```
 
@@ -700,11 +857,11 @@ Compiled into:
 ```json
 {
   "name": "MyComponent",
-  "dimension": { "customer": "customer1" },
+  "dimension": {
+    "customer": "customer1"
+  },
   "usage": "extend",
-  "rules": {
-    "Hover": { "padding": "{$Spacing.sm}" }
-  }
+  "rules": ["Hover", ["padding", "{$Spacing.sm}"]]
 }
 ```
 
@@ -715,6 +872,9 @@ Codegen/runtime:
   the common language: web maps it 1:1, another platform maps the subset it implements and reports unsupported
   declarations. Turning definitions into actual styling (CSS classes, native style objects) is platform codegen in
   `platforms/*`.
+- Rules and declarations are arrays, not objects - each rule key followed by its declarations, each property by its
+  value, in the order written - and so are the declarations of timelines, font faces and counter styles. Every rule
+  names its own set of properties, and objects shaped that differently would each cost the runtime a shape of its own.
 - Every name the runtime generates is an opaque id, `hx-<hash>`, hashed from what it names: a rule's resolved
   conditions and declarations, a timeline's frames, a token's path, a source together with whether it sits inside a
   quoted string. Ids carry no platform syntax, so every platform uses them as they are (web: `.hx-<hash>` classes,
@@ -733,10 +893,16 @@ Codegen/runtime:
   and the literal splits around it (`'Hi, ' var(...)`, which `content` concatenates); an unquoted theme token is the one
   source read straight from the theme's published variables.
 - `@hx-if` conditions toggle `data-*` attributes on every root element.
-- Scoped rules (`Style(for:path)`, `Style(for:Component)`) are resolved through the component tree, not through CSS
+- A pulse sets a `data-*` attribute on every root element as the page is written to - once per frame, or within the
+  task of the user's event that changed it. Right after all of those writes, the platform reads the animations its
+  rules started, once (`getAnimations()`), and restarts them for a repeated pulse by seeking them to their start - no
+  forced layout. Once they finish, a later write removes the attribute. The browser runs the animations, `transform` and `opacity` on the compositor thread, so a pulse costs an
+  attribute write and the style recalculation that frame does anyway. A page in the background stops its animations,
+  so its pulses end once it is shown again.
+- Scoped rules (`Style(for:path)`, `Style(for:*)`) are resolved through the component tree, not through CSS
   descendant/child combinators: each scope group compiles to its own class, and the runtime applies that class to the
   root native elements of the matched child components (to every root, when a component renders multiple root elements,
-  like the `<li>` example above). `Style(for:Component)` matches direct child components regardless of how deep their root
+  like the `<li>` example above). `Style(for:*)` matches direct child components regardless of how deep their root
   elements sit in
   this component's own DOM. Since no combinator selectors are generated, a scoped rule can never leak into a child
   component's internal DOM.
@@ -751,7 +917,8 @@ Codegen/runtime:
   inline CSS variables directly in the HTML. Selector qualifiers are pure functions and SSR-safe by construction;
   runtime qualifiers must derive their initial state deterministically - from properties and the current dimension's
   dictionaries, configs and theme, which resolve identically on server and client - one more reason core qualifiers
-  stay state-pure.
+  stay state-pure. A pulse starts in no state at all: a server renders no animation, so a pulse there ends within the
+  render and never reaches the HTML.
 - Sanitization: declaration names are validated at compile time against the known CSS property list, and static values
   are validated to be well-formed CSS values (unbalanced quotes/parens, `;`, `}` and rule/at-rule injection are
   compile errors). Bound raw values (`{prop}`, `{@...}`, `{#...}`) are sanitized by the runtime before
@@ -1219,19 +1386,46 @@ resolves to inside the used component's definition. It comes in two forms:
 **Targeting.** The `target` is a dot-separated chain resolved inside the used
 component's definition file:
 
-- The **last** segment matches either a named control (`add`) or a component tag
+- Every segment matches either a named control (`add`) or a component tag
   (`Button`, i.e. _all_ usages of that component at that level — but not inside
   nested component definitions).
-- Every **earlier** segment must name a control and descends one definition
-  scope deeper: `subComponentName.Button:Component` targets all `Button`s inside
-  the `subComponentName` instance's definition; `subComponentName.Button.text`
-  targets the `text` component inside those buttons.
+- The **last** segment is what the override replaces; every **earlier** one
+  descends one definition scope deeper, into each component it matches:
+  `subComponentName.Button:Component` targets all `Button`s inside the
+  `subComponentName` instance's definition; `subComponentName.Button.text`
+  targets the `text` component inside each of those buttons, and
+  `Item.title:Component` on a `<List>` the `title` inside every item.
 
-A `name` match takes precedence over a `tag` match. A segment that names _both_ a
-control and a component tag at the same level is an error. Overrides are resolved
+A `name` match takes precedence over a `tag` match at every segment:
+`first.label` outranks `Row.label` for the `Row` named `first`, whichever the
+usage gives first. Overrides are resolved
 at build time and are not stored in state, so they do not swap dynamically as
 state changes; use the dictionary/config value form for dimension-driven
 selection.
+
+**Checking.** Builds and editors resolve every target as the runtime does and
+reject one that reaches nothing (`HX_ANALYZER_0023`), and one with a segment
+naming _both_ a control and a component tag at the same level
+(`HX_ANALYZER_0024`) - rename the control. A segment another override replaces
+descends into the replacement, whether the usage gives that override
+(`first:Component="Fancy"` beside `first.glow:Component`) or the template reached
+does (`<List name="todos" Item:Component="TodoRow" />` in `TodoPage.hxm`, so
+`todos.Item.title` reaches into `TodoRow`). Past a replacement a dictionary or
+config entry names, the rest of the target goes unchecked, since only the running
+application resolves it.
+
+What a builtin builds is part of its contract: a `<List>` builds its items,
+reached as `Item` - never by their keys, which only its data knows - while
+`<If>`, statements, handlers and a bare `<Item>` build nothing of their own, their
+children being their usage's content, part of the template holding them. So
+`Item.title:Component` on a list needs an `Item:Component` giving a `title`, and
+an override on an `<If>` reaches nothing.
+
+A component put in a target's place receives what the part there is given - the
+properties its usage sets, or what a programmatic component's part contract gives
+it - with the `target:` properties of the usage giving the override. What it
+declares is checked against that; what it does not declare lands as its state,
+typed (see _Typed state_).
 
 Simple property binding in nameless components:
 
@@ -1244,12 +1438,70 @@ Home.hxm
 <Login loginUsername={data.user} loginPassword={data.password}/>
 ```
 
+#### Reaching named controls
+
+A named control is reached through the templates that define it, never through the elements around it: its name
+extends the name of the component whose template it stands in, so the unnamed elements wrapping it - a `div`, an
+`<If>`, a component used without a name that it is passed into - add no level.
+
+```xml
+<!--Cmpnt1.hxm-->
+<div>
+    <Cmpnt2 name="c2" p="1" />
+</div>
+
+<!--Cmpnt.hxm-->
+<SomeUnnamed>
+    <Cmpnt1 name="c1" />
+</SomeUnnamed>
+
+<!--MyForm.hxm-->
+<Cmpnt name="c" c1.c2:p="2" />
+<span>{c.c1.c2:p}</span>
+
+<!--where MyForm is used-->
+<MyForm name="form" c.c1.c2:p="3" />
+```
+
+Each segment of `c1.c2` names a control of the next template down: `c1` in `Cmpnt.hxm`, then `c2` in `Cmpnt1.hxm`. A
+component used without a name ends the chain - had `Cmpnt.hxm` used `<Cmpnt1 />`, nothing in `Cmpnt1.hxm` would be
+reachable from `MyForm.hxm`. Content passed into a component (`<Panel><span name="title" /></Panel>`) belongs to the
+template it is written in: it binds there and is reached there by its own name (`{title:text}`), apart from any
+`title` inside `Panel.hxm`.
+
+When several templates set one property of a control, the outermost one wins: above, `p` is `3`, `2` without the
+outermost usage, `1` without either. An inner value comes back once the outer one goes away, as when a dimension
+switch drops it. Captures of an event (`c1.c2:click.type={lastClick}`) do not override one another: every template's
+capture receives the event, so watching a control from outside never silences its own template's handling of it.
+
+Names are unique within a template, since two controls of one name would be one control: wherever each stands - in an
+`<If>`, in content passed into a component - a repeated name is an error (`HX_ANALYZER_0106`). The content of an
+inline `<target:Component>` override is a template of its own, so its names are apart from the enclosing template's.
+
 #### Component roots: declarative vs programmatic
 
 An `*.hxm` file is **always a declarative component** — a template. A **programmatic component** is a TypeScript
 class extending the framework's `Component` base; it has no `*.hxm` file at all. The two are distinguished by file
 type, not by a root attribute: `<Component>` roots a template, a `Component` subclass is code. Both share one tag
 namespace (a declarative `Button.hxm` and a `class Button` collide — a duplicate-definition error).
+
+A programmatic component's contract is its base's type arguments: `Component<TProps, TEvents, TParts>`. `TParts` -
+its _part contracts_ - names what it builds in its own scope, by tag, and what each part is given, which only its code
+knows otherwise; builds and editors check overrides on its usages against it, as they check a template's, and type
+what a component put in a part's place receives. The contracts may be generic, the part contracts sharing the class's
+type parameters, which each usage infers from what it binds:
+
+```ts
+export class List<T = unknown> extends Component<
+  { items: readonly T[]; key?: string },
+  object,
+  { Item: { item: T; index: number } }
+> {}
+```
+
+`<List items={users}>` with `users` a `User[]` gives each item an `item` that is a `User`. `NoParts` declares building
+nothing; `Statement` and `Handler` declare it, so every statement and handler inherits it. Without `TParts`, overrides
+on the component go unchecked.
 
 #### Typings frontmatter
 
@@ -1292,7 +1544,10 @@ Rules:
   imports — use it for shared or imported types. An inline `props: { … }` body has no imports, so any named type it
   mentions (`ColumnDef`) must be **ambient/global**; a module-exported type belongs in the reference form (a `.ts`
   module that imports it). Inline is for self-contained or global contracts, co-located with the component.
-- **Props are data.** Component prop types must be data-like — the analyzer rejects function-typed members. Provenance
+- **Props are data.** Component prop types must be data-like — the analyzer rejects a function anywhere in them, a
+  member of a member included, reported by its path (`HX_ANALYZER_0101`) - in a header at the member, in a class's
+  TypeScript at the member's declaration, however far its props type is declared. TypeScript leaves a contract's
+  members open (`ComponentData`) so contracts can be generic; the analyzer is where data-only holds. Provenance
   is not part of the type: a prop typed `string` accepts a dictionary reference, a config value, a literal or state,
   and the analyzer checks the _resolved value type_ of whatever source is bound against the declared type, regardless
   of source. (The framework no longer constrains a prop to be dictionary-sourced; inline string values are allowed.)
@@ -1306,6 +1561,45 @@ Rules:
 
 The same applies to `events:` (payload types). Converter and action parameter types are not declared in a header at
 all — they come directly from the implementing TypeScript class's `TParams` (see CONVERTERS and ACTIONS).
+
+#### Typed state
+
+Every template's state is typed - an inline override's template's too - from what declares it, gives it and writes it,
+so builds and editors check reads and bindings against types, not only names:
+
+- **Declared**: the template's frontmatter `props` type.
+- **Given**: a component's properties are not frozen to its contract, and whatever reaches it types its state - a
+  usage's properties (`<Badge label="Hi" />`), `target:` properties however deep they reach
+  (`<Shell card.badge:label="Hi" />`), what a part is given once a component is put in its place
+  (`Item:Component="UserRow"`: `UserRow` receives what each item is given), and a programmatic component's part
+  contracts, their type parameters inferred from what the usage binds. A value is typed by its source - a literal, a
+  dictionary entry (a string), a config value, a state path - through its converters: a converter gives its
+  `TReturn`, whatever it converts.
+- **Written**: what an action writes back is typed as the action's parameter.
+
+A declared type is authoritative: whatever gives or writes the state is checked against it. Otherwise the state's
+type is what everything giving and writing it gives; where one of them is not known - a capture of an event
+(`input.target.value={draft}`), a statement's write, an untyped source - the type is unknown, and nothing is checked
+against a guess. A write into a member (`property="item.title"`) leaves the state's type as it is; the path written is
+checked against it instead.
+
+Checked against the types:
+
+- every path read - in a binding, element text, a path a contract declares (`StatePath`/`StateTarget`) - member by
+  member: a member its type has not is reported (`HX_ANALYZER_0111`, a warning); an array and a string have `length`;
+- a value given to a declared property - a `target:` one, what a replacement receives and an action's argument
+  included (`HX_ANALYZER_0105`). A property a contract does not declare stays an error where the component is used
+  directly (`HX_ANALYZER_0103`), and lands as its state when it reaches it otherwise;
+- a converter's source, against its `TValue` (`HX_ANALYZER_0112`);
+- the controls a path names (`card:title`, `form.card:title`) - in a binding, a `target:` property, a path a
+  contract declares - against the controls built there (`HX_ANALYZER_0026`, a warning).
+
+Every value is typed by its source wherever it is given - a literal, a dictionary entry, a config value (an object's
+members included), a state path, a converter's result - so a property, an action and a converter argument are checked
+the same way.
+
+Editors show a state path's type on hover - a control's property (`card:title`) included - with its docs and where
+its type comes from, and complete its members after a dot. Not typed yet: the payloads events give captures, and the values statements write.
 
 #### Attribute values
 
@@ -1347,6 +1641,11 @@ Compiled binding sources are discriminated by type — `{ "type": "state" | "dic
 `"primary"`, coerced by one `JSON.parse`; the static text of a quoted attribute compiles to that same literal). All
 sources keep their reactivity as before; literals are static.
 
+In a compiled template a property is its binding under its name - `{ "name": "title", "type": "dictionary",
+"value": "Labels.title" }` - and a text is a `Content` carrying its binding itself - `{ "tag": "Content", "type":
+"state", "value": "user.name" }` - so a template holds one object per property and one per text. A `Content` given
+its `value` as a property stays valid, as do definitions written by hand or received over the network in either form.
+
 Switch:
 
 ```xml
@@ -1382,33 +1681,416 @@ the condition starts to hold and destroyed when it stops - the state they kept i
 frequent purely visual toggle, prefer hiding in the component's \*.hxs -
 `@hx-if(value: {x}, is: {false}) { display: none; }` - which keeps the children and their state.
 
+Element events:
+
+```xml
+<button name="add" click.clientX={lastX} />
+<input name="search" input.target.value={query} />
+<span>{add:click.shiftKey}</span>
+<span>{add:click.native.offsetX}</span>
+```
+
+An element's event is captured and read like any of its properties, by the event's name without the `on` prefix. Its
+payload holds the fields of the event's DOM interface, copied as it is dispatched - `click` carries `clientX`,
+`button`, `shiftKey`, `pointerId` and every other field of `PointerEvent` and the interfaces it extends - with
+`currentTarget` set to the element raising it. A field holding an object keeps that object: `target` is the element
+the event was dispatched at, so `input.target.value` reads the input's value. The dispatched event itself is
+`native`, for what the copy leaves out: fields that force a layout (`offsetX`, `offsetY`, `layerX`, `layerY`), fields
+that only describe the moment of dispatch (`eventPhase`, `defaultPrevented`), deprecated fields (`keyCode`, `which`)
+and those of one browser alone.
+
+An event dispatched inside an element is an event of the element as well, as it bubbles; one that does not bubble
+(`focus`, `mouseenter`, `scroll`) is an event of its target alone. An element raises an event only while something is
+interested in it - a binding to the event or to one of its fields, a handler - and the web platform hears every event
+once per application, at its root element, so no element listens on its own. Handling an event never cancels it: a
+handler runs once the event is dispatched. What a user's event changes - a click, a key, an edit, a focus - reaches the
+page within the event's own task, so the frame that follows it shows it; other changes, and a stream of events like
+pointer moves, scrolls or drags over an element, reach it once per frame.
+
+Raise:
+
+```xml
+<!--DataTable.hxm, whose header declares `events: { rowSaved: { id: number; source: string } }`-->
+<span>{rowSaved.id}</span>
+<If value={isSaved}>
+    <Raise name="saver" event="rowSaved" id={rowId} source="toolbar" />
+</If>
+
+<!--where DataTable is used-->
+<DataTable name="table" rowSaved.id={savedId} />
+<span>{table:rowSaved.id}</span>
+```
+
+`<Raise>` raises an event once, when it is built, and renders nothing. `event` names the event - an identifier,
+usually static text; every other property is a field of the payload, bound like any component property
+(`id={rowId}`, `source="toolbar"`, `title={@Labels.saved}`) and read at the moment it raises. Dotted and
+control-addressed properties stay captures, as on any component, not payload fields. Its props type is open (an index
+signature), so the analyzer accepts any field name while still checking `event`.
+
+A Raise always raises its event on the component whose template it stands in - that is how a template raises the
+events its `events:` header declares. Inside the template the event is read as that component's own state
+(`{rowSaved.id}`); where the component is used it is captured (`rowSaved.id={savedId}`) and read as
+`{table:rowSaved.id}`.
+
+A name does not change where the event is raised. As for any control, it addresses the Raise itself: `{saver:id}`
+reads one of its properties, and the component's users override it the usual way - `saver:Component=""` silences it,
+`saver:Component="AuditedSaver"` replaces it.
+
+Being built is what runs it. Inside `<If>` it raises each time the condition starts to hold, inside `<OnRaising>`
+each time the handled event is raised; directly in a template it raises once, when the component is built. A
+dimension switch updates it without raising again. Every binding to the event is notified once per raise, however many
+of its fields are captured both ways - and on every raise, a field that reads as it did the raise before included,
+since each raise is a new occurrence: a field read through an element, as `input.target.value` is, reads the same in
+both payloads.
+
+As with every event, the payload stays in state while anything is interested in the event - a binding to it or to
+one of its fields, a handler while it handles the raise - one copy, the latest raise's, two-way like any property, so a
+binding made after the raise still reads its fields. An event nothing is interested in when it is raised keeps no payload, so a read in the template sees a Raise built after it, and a
+capture of a template's event belongs on its usage, which binds before the template's children build.
+
+OnRaising:
+
+```xml
+<!--Toolbar.hxm-->
+<button name="add">{@Labels.add}</button>
+<DataTable name="table" />
+<OnRaising event="add:click">
+    <If value={add:click.shiftKey}>
+        <Raise event="addedMany" x={add:click.clientX} />
+    </If>
+    <Execute action="Add" id={selectedId} />
+</OnRaising>
+<OnRaising name="onSaved" event="table:rowSaved">
+    <Raise event="saved" id={table:rowSaved.id} />
+</OnRaising>
+```
+
+`<OnRaising>` handles an event. Each time the event is raised, it builds its children - statements - one after another,
+each waiting for the one before it, and destroys them once the last is done. A statement acts as it is built: a
+`<Raise>` raises, an `<Update>` writes, an `<Execute>` runs its action, and an `<If>` builds the
+statements inside it only while its condition holds. So a handler holds nothing between raises: an event is matched
+as it is raised, by the handlers of the raising control's own template first, then of the template it stands in, and
+so on outward, each told in that order. A handler standing directly in a template and given only a literal `event`
+is not even built before an event it handles comes - it is built then, for that instance of the template, and kept
+until the instance is updated or destroyed - so a template repeated a thousand times, as a list's items are, pays
+nothing for its handlers until one is used.
+
+`event` names the handled event the way a binding in the template reads it: `saved` for the template's own,
+`add:click` for an element's, `table:rowSaved` for one a control's template raises - or many events at once, with tags
+and wildcards among the controls (see _Handled paths_ below). The statements read the event's latest payload the same
+way - `{add:click.clientX}` - and every field of it is there for them, though none of them is built before the event
+is raised.
+
+An event raised again while the statements still run is handled once they are done - raise after raise, never two at
+once, each statement reading the payload current when it is built. A dimension switch updates the handler without
+handling anything. It renders nothing and adds no name level; a name addresses it as any control, so
+`onSaved:Component=""` silences it. Since the children exist only while an event is handled, the analyzer warns about
+an element, a template, text or another handler among them. A passing visual effect on an event needs no handler:
+`@hx-on-raising(event: add:click)` in the component's \*.hxs plays it (see Pulses under STYLES).
+
+Update:
+
+```xml
+<!--Editor.hxm-->
+<input name="field" value={draft} input.target.value={draft} />
+<button name="clear">{@Labels.clear}</button>
+<Card name="card" title={heading} />
+<OnRaising event="clear:click">
+    <Update property="draft" value="" />
+    <Update property="card:title" value={@Labels.untitled} />
+</OnRaising>
+<Update property="count" value={0} />
+```
+
+`<Update>` writes `value` into `property` once, when it is built, and renders nothing: inside `<OnRaising>` and
+`<OnUpdating>` on each pulse, inside `<If>` each time the condition starts to hold, directly in a template once, when the
+component is built. A dimension switch updates it without writing again. `property` names the path as static text,
+the way a binding in the template reads it - `count`, `user.name` for a path inside a value, `card:title` for a
+control's property - and `value` is any binding source, read at the moment it writes. A value that resolves to
+`undefined` clears the path.
+
+A write inside a value writes a new value: writing `user.name` copies `user` and each object along the path, so
+whatever holds the old `user` - a binding at the other end, a payload, a component - keeps it as it was, and
+everything bound to the path or reading through it sees the change. An object of a class of its own, an element for
+one, is not copied but changed in place.
+
+The write is an ordinary state write, so it flows through two-way bindings like any other: above, writing
+`card:title` reaches `heading`, which the card's usage bound `title` to, and writing `draft` empties the input bound to
+it. A name addresses the Update itself, as for any control: an `<Update name="resetter" ... />` is
+silenced where its component is used with `resetter:Component=""`.
+
+OnUpdating:
+
+```xml
+<!--Editor.hxm-->
+<OnUpdating property="draft">
+    <Update property="isDirty" value={true} />
+    <Raise event="edited" text={draft} />
+</OnUpdating>
+<OnUpdating property="card:title">
+    <Update property="edits" value={edits | Increment} />
+</OnUpdating>
+```
+
+`<OnUpdating>` handles a change of a property: each time its value changes it builds its children - statements - one
+after another and destroys them once the last is done, as `<OnRaising>` does for an event. `property` names the
+handled path as `<Update>` does, and the statements read the new value the same way, `{draft}`. A change of anything
+inside the value is a change of it - writing `user.name` changes `user` - and so is a write of the whole value it is
+inside. The value it starts with is not a change, and neither is a dimension switch that leaves the value as it was.
+
+State is a value, not a stream of events, so changes collapse: those made in one go are handled once, and those made
+while the statements still run are handled once more when they are done, with the value current then - each path on
+its own, when a pattern reaches several (see _Handled paths_ below). There is no old
+value to read; keep one in state when it is needed. A statement that writes the handled property, a path inside it or
+a value it is inside would change what the handler handles and be handled again without end, so the analyzer warns
+about it (`HX_ANALYZER_0110`). It renders nothing and adds no name level; a name addresses it as any control. In a
+style, `@hx-on-updating(property: draft)` pulses on the same changes (see Pulses under STYLES).
+
+Handled paths:
+
+```xml
+<!--App.hxm-->
+<Shell name="shell" />
+<OnRaising name="log" event="**.button:click">
+    <Execute action="LogClick" source={log:source} x={log:payload.clientX} />
+</OnRaising>
+<OnUpdating name="edits" property="shell.*.Field:value">
+    <Execute action="Track" field={edits:source.path} value={edits:value} />
+</OnUpdating>
+```
+
+The path a handler handles names controls the way a binding does - each segment before `:` one level of the templates
+defining them - and each segment may also be a component's tag, `*` or `**`:
+
+- `cmpnt.MyCmpnt.sub:event` - the control named `sub` in every `MyCmpnt` the control `cmpnt` builds;
+- `cmpnt.*.sub:event` - `sub` in any component one level inside `cmpnt`;
+- `cmpnt.MyForm.*:event` - every control of every `MyForm` inside `cmpnt`;
+- `cmpnt.**.MyForm.*:event` - the same for the `MyForm`s at any depth inside `cmpnt`;
+- `**:event` - the template itself and every control at any depth; `*.**:event` the controls alone.
+
+The part after `:` is what a binding names there: an event for `<OnRaising>`, a property path - `some.prop` - for
+`<OnUpdating>`. A segment matches a control by its name, or else by its tag - case plays no part, a segment naming a
+control and a tag at one level is ambiguous - and `**` stands for any number of levels, none included, so `a.**`
+reaches `a` too; `**` never stands beside another. A level is a template, as for named controls: unnamed elements, an
+`<If>`, a handler add none, content passed into a component is of the template it is written in, and a list's items are
+its `Item` level, named by their keys. A tag or a wildcard reaches unnamed controls as well, which a path of names never
+does. A path reaches only into the template the handler stands in: the root template's `**` reaches the whole
+application. Statements and handlers are controls like any other, but a handler never handles what it writes itself.
+
+A named handler writes what it handles before its statements are built, so they read it as its properties: `payload`
+for an event and `value` for a change - typed by editors as what its path reaches - and `source`, where it comes
+from: `path`, the control as the template reaches it (its name at each level it has one, its tag where not, `""` for
+the template itself), its `name` and its `tag` - and for an event, `state`: the state of the template the event comes
+from, the one the raising element or `<Raise>` is written in, read live as a statement reads it. A handler of
+`**.remove:click` over a list reads the clicked item's index as `{log:source.state.index}`, current when the statement
+reads it, an earlier removal included; editors type it as the state of the templates the path reaches. Each occurrence
+keeps its own: two events raised in one go are handled
+one after the other, each with its payload and source, while `{add:click.clientX}` reads the latest. Changes collapse
+per path: changes of three controls made in one go are handled three times, and changes of one made while its
+handling waits, once, with the latest value.
+
+Events cost nothing until they are raised: whatever its path, a handler of events is matched as an event is raised,
+walking up from the raising control, so a path of tags or wildcards costs what a path of names does. Where a path of
+events reaches an unnamed node of the static content a platform renders in place of plain elements, that content
+renders as components, since an unnamed static node raises nothing; a named one raises its own. A path of changes of
+names is listened to at its one path; one of tags or wildcards follows the controls it reaches as they are built and
+destroyed, and static content it reaches renders as components; the bound properties of an unnamed element, written
+straight to the element while nothing else reads them, are kept in state once such a path reaches it. `**:click` in
+the root template handles the clicks of every element, each matched as it is raised. Builds and editors
+check the syntax (`HX_ANALYZER_0108`, `HX_ANALYZER_0109`), warn of a segment nothing matches (`HX_ANALYZER_0026`) and
+of a statement writing a path the handler's own path reaches (`HX_ANALYZER_0110`), and complete names, tags, `*` and
+`**` level by level.
+
+#### Statements and handlers
+
+A project writes its own statements and handlers on the bases the builtins use, and builds and editors check them
+like the builtins - nothing in either knows a builtin by its tag name.
+
+```ts
+import { Handler, Statement } from "@heleonix/hx-core"
+import type { StatePath, StateTarget } from "@heleonix/hx-language"
+
+/** Clears a path, as a binding in the template reads it. */
+export class Clear extends Statement<{ target: StateTarget }> {
+  public static readonly hxName = "Clear"
+
+  protected act(): void {
+    this.context.state.setValue(this.resolvePath(String(this.readProperty("target"))), undefined)
+  }
+}
+
+/** Handles each change of a signal. */
+export class OnSignal extends Handler<{ readonly signal: StatePath }> {
+  public static readonly hxName = "OnSignal"
+
+  protected listen(): void {
+    /* subscribe to this.resolvePath(...), calling this.handle() or this.handleLatest() */
+  }
+
+  protected stopListening(): void {
+    /* unsubscribe */
+  }
+}
+```
+
+- A `Statement` acts once, when it is built: its properties are bound, then `act()` runs; a dimension switch rebinds them
+  without acting again. That is `<Raise>`, `<Update>` and `<Execute>`.
+- A `Handler` builds its children one after another each time it handles something and destroys them once the last is
+  done, as `<OnRaising>` and `<OnUpdating>` do. It starts listening once its properties are bound and again after each
+  update; `handle()` handles every occurrence, `handleLatest()` collapses the occurrences arriving before their
+  handling starts into one. Handlings run one after another, never two at once. `listenToEvents(pattern)` and
+  `listenToChanges(pattern)` listen to what a handled path names, tags and wildcards included, writing each
+  occurrence's `payload` or `value` and `source` for a named handler, as `<OnRaising>` and `<OnUpdating>` do.
+  A component raises its own events with `context.components.raiseEvent(this, event, createPayload)`, as `<List>`
+  does, so they reach every handler whose path reaches it; `context.state.emitEvent` writes a payload at a path and
+  tells what is bound there, but no handler.
+- A property naming something as static text says what it names with its type, and builds and editors check and
+  complete it accordingly: `StatePath` a path the component reads or watches, `StateTarget` a path it writes (counted
+  as the template's state), `EventPath` an event it handles, `StatePattern` / `EventPattern` the paths or events it
+  handles with tags and wildcards among the controls (see _Handled paths_), `HandledValue` what it writes of an
+  occurrence, `EventName` an event it raises on the component whose
+  template it stands in (its undeclared properties are the payload's fields), `ActionName` an action it executes (its
+  undeclared properties are the action's parameters, checked as `<Execute>`'s are). A path is written as a binding in
+  the template reads it - `count`, `user.name`, `card:title` - and resolved with `resolvePath`.
+- Static text is checked and completed; a bound value (`target={pathName}`) names the path at runtime, so it is only
+  read then.
+- Inside a handler the analyzer expects statements (`HX_ANALYZER_0107`), and it warns when one of them writes what the
+  handler handles (`HX_ANALYZER_0110`).
+
 List:
 
 ```js
 users = [
   { id: 1, fullname: "full name 1" },
   { id: 2, fullname: "full name 2" },
-  { id: 3, fullname: "full name 3" },
 ]
 ```
 
 ```xml
+<!--Team.hxm-->
 <div>
-	<List name="myUsers" items={users} key="id" Item:extraProp={extraValue} Item:Component={@Components.CustomListItem} />
+    <List name="team" items={users} key="id" Item:Component="UserRow" Item:selected={selectedId} />
 </div>
+<List items={users} key="id">
+    <Item:Component>
+        <span>{index}. {item.fullname}</span>
+        <input value={item.fullname} input.target.value={item.fullname} />
+    </Item:Component>
+</List>
 ```
-
-CustomListItem.hxm:
 
 ```xml
+<!--UserRow.hxm-->
 <Component>
-  <div> <!--Dynamic name="<id value>" is the value of the "key" or index 0, 1, 2 etc if key="id" is not specified-->
-    <div name="identifier">{id}</div>
-    <div name="full">{fullname}</div>
-    <div name="extra">{extraProp}</div>
-  </div>
+    <div name="full">{item.fullname}</div>
+    <If value={selected} is={item.id}>
+        <em>{@Labels.selected}</em>
+    </If>
 </Component>
 ```
+
+`<List>` renders each of its `items` with its `Item`, in order, and follows the items as they change. Each item is an
+`<Item>`, given what the list's part contract for `Item` says - `item` and `index` - with `item` an element of what
+`items` is bound to: with `users` typed `User[]`, each item's `{item}` is a `User` (see _Typed state_). `Item` is a control of the
+list like any other: `Item:Component` gives it a component - by name, through a dictionary or config entry, or as an
+inline template - and without one an item is a bare `<Item>`, which renders nothing. Each item reads the item as
+`{item}` and its position as `{index}`; every other `Item:` property is given to every item under its own name, so
+`Item:selected={selectedId}` is `{selected}` in each of them (`item` and `index` are the list's own). Every item reads
+the list's one binding of such a property, so a thousand items cost one binding, not a thousand. The list adds
+no element: its items stand in its place. A name addresses the list as any control, and its items are named by their
+keys.
+
+`selected` is the key of the selected item, or an array of keys for several, and each item reads whether it is among
+them as `{isSelected}` - its own, as `item` and `index` are. A change of the selection tells only the items entering
+or leaving it. It is bound both ways: an item writing `{isSelected}` adds or removes its key, writing a new array when
+`selected` is one, so `<List items={rows} key="id" selected={selectedId}>` with a row writing `isSelected` on a click
+selects it. Without `key`, an item's key is the item itself.
+
+An item is bound to its place in the items both ways, so a write inside it - an input bound to `{item.fullname}` -
+writes a new item and a new array of items, reaching whatever the list's `items` is bound to, while the old ones stay
+as they were. An `Item:` property is bound both ways as well, so an item writing `{selected}` writes `selectedId`.
+
+`key` names the field telling items apart, so an item keeps its component - what was typed into it, its focus, its
+own state - while it moves. Of the items that change, those that move are updated with their new place, those added
+are built, those removed destroyed, and the rest are left as they are. Each key is a string or number of its own,
+without `.` or `:` (`HX_CORE_0210`). Without `key`, an item is its position. Items that are not an array render
+nothing.
+
+**Rendering only what is in view.** Given its items' size, a list renders only the items in view and `overscan` more
+on each side (3 by default), in whatever scrolls it - an element, nested elements, or the page:
+
+```xml
+<div style="height: 240px; overflow-y: auto">
+  <List name="feed" items={posts} key="id" estimatedItemSize={120} loading={isLoading}
+        Item:Component="Post" Loading:Component="Spinner" />
+</div>
+<OnRaising event="feed:endReached"><Execute action="LoadPosts" posts={posts} loading={isLoading} /></OnRaising>
+```
+
+- `itemSize` says every item is as big (along the list's axis, in pixels on the web); `estimatedItemSize` says how big
+  an item is taken to be until it is laid out and measured. A measured size above what is in view moves what is in
+  view, so the list scrolls by as much to keep it still. With `key`, a measured size is the item's, kept with it as it
+  moves and forgotten once it is gone; without it, the size is its position's. `orientation="horizontal"` lays the
+  items along the other axis.
+- With `itemSize`, an item scrolled out of view lends its component to one scrolled in: rebound to that item and its
+  position, the component shows it, so scrolling builds and destroys no components. What a component holds of its own
+  beyond its `item`, `index` and `Item:` properties - what was typed into it, its focus - goes with the component, so
+  items keeping such state of their own take `estimatedItemSize`, each item scrolled in building its own component.
+  Items moving while in view keep their components either way.
+- The list stays without an element of its own: two spacers framing the rendered items keep the room of the others,
+  each valid where the items stand (a list item in a list, a row in a table). What is in view is the list's part of the
+  page's view within every element scrolling it, so an element growing with its content instead of scrolling still
+  leaves only the items in the page's view to render, and a list below the fold renders only its overscan.
+- Until it knows what is in view - a server rendering the page, the first frame - it renders the first `initialCount`
+  items (10 by default), on the client and the server alike.
+- Without a size, or on a platform measuring no layout, every item renders, as above.
+
+**Loading more.** Near the end of its positions - within `threshold` of it, 5 by default - the list raises
+`endReached` (`count`: the positions so far), near the start `startReached`, each once, again only after the view left
+that edge or the count changed, and neither while `loading`. A list in view with no items is at its end, so its first
+page loads the same way. `rangeChanged` (`first`, `last`) follows the positions in view; capture it like any event:
+`rangeChanged.first={firstShown}`. `total` says how many positions there are when not all items are loaded yet: a
+position in view whose item is missing (`undefined`) shows the `Placeholder` part, given its `index`; without a
+`Placeholder:Component` the list renders up to the first missing item, its spacer keeping the room of the rest.
+
+**Keeping the view still.** With `key`, items added or removed before those in view leave them where they are: the
+item first in view keeps its place, so older messages loading above a chat's, or items removed above a feed's, move
+nothing on screen. A change reordering the items rendered - sorting, reversing - is no adding or removing, so the
+view stays at its position and shows what is there now. Without `key`, an item is its position, so nothing tells an
+added item from a moved one, and the view stays at its position.
+
+**Scrolling to a position.** `scrollTo={index}` scrolls to a position each time it changes, rendering what is there
+before it scrolls. `scrollAlign` says where the position lands: at the `start` of the view (the default), its `center`,
+its `end`, or - `nearest` - wherever scrolling least brings it in view, not scrolling when it already is, as a
+browser's `scrollIntoView` does.
+
+**Following the end.** `stickToEnd` keeps the list's end in view, as a chat or a log does:
+
+```xml
+<div style="height: 400px; overflow-y: auto">
+  <List name="messages" items={messages} key="id" estimatedItemSize={48} stickToEnd={true} Item:Component="Message" />
+</div>
+<OnRaising event="messages:startReached"><Execute action="LoadOlder" messages={messages} loading={isLoading} /></OnRaising>
+```
+
+- It starts at its end: until it knows what is in view, it renders the last `initialCount` items, on the server as
+  well, and then scrolls to its end.
+- While its end is in view, items added at the end, or growing as they are measured, keep it there.
+- Scrolled back from the end, it stays where it was scrolled to, so older messages loading above (`startReached`) move
+  nothing on screen; scrolled to the end again, it follows it again.
+
+**Parts beyond the items.** `Empty` renders while there are no items and none are loading, `Loading` after the items
+while loading, and `Placeholder` once per missing position - each only once a component is given for it
+(`Empty:Component="NoPosts"`, an inline `<Loading:Component>`), so these names claim nothing from the application's
+own components. Like `Item`, each is given the list's `Empty:`, `Loading:` and `Placeholder:` properties under their
+own names.
+
+An inline `Item:Component` is a template of its own, as any inline override is, given what the `<Item>` it stands in
+for is given: the list's part contract for `Item`, typed, and the list's `Item:` properties. Editors complete `{item}`,
+`{index}` and those properties there - `{item.}` with the item's members - and the analyzer warns on a read that is
+none of them nor written in the template itself (`HX_ANALYZER_0104`), not on state of the template holding the list.
+Any inline override is given what the part it stands in for is given the same way, and a component put in a part's
+place by name - `Item:Component="UserRow"` - receives it as well, checked against what it declares.
 
 For now platform components cannot have properties like "some.property" if they are not supported, i.e. in Web HTML although the framework supports it, so it is up to a developer.
 
@@ -1542,8 +2224,9 @@ source | converter | converter(name: value, ...) | ...
 
 - The source is any binding form: a property path, `@Dictionary.key`, `#Config.path`, a boolean, number or
   enum string literal (see Binding sources in COMPONENTS).
-- A converter without arguments is written bare: `| Truncate`. Empty parens are a compile error — there is one
-  canonical spelling.
+- A converter without arguments is written bare: `| Truncate`. Empty parens are an error — there is one canonical
+  spelling. Builds and editors report a call the runtime refuses - empty parens, a positional argument, a chain as an
+  argument (`HX_ANALYZER_0025`).
 - Arguments are named-only `name: value` pairs, the same convention as `@hx-*` qualifiers in \*.hxs: each argument
   maps 1:1 to a typed parameter of the converter class. Positional arguments do not exist.
 - Argument values use the binding-source grammar: a bare identifier is a property path, `@...` is a dictionary
@@ -1596,8 +2279,8 @@ kind-check exactly like component props.
 
 ### ACTIONS
 
-An action is a plain **TypeScript class** `extends Action<TParams>` with a single `async Execute(params): Promise<void>`;
-it may inject services and the `ConfigProvider`. Like converters, it is discovered by its base type (no header), the
+An action is a plain **TypeScript class** `extends Action<TParams>` with a single `execute(params)`, returning nothing
+or a promise; it reaches services, configs, dictionaries and dimensions through its `context`. Like converters, it is discovered by its base type (no header), the
 **registry name** is the class name minus the required `Action` suffix (`SubmitAction` → `Submit`) under which it is
 provided through `IApplicationBootstrap.actions`, and `TParams` is `DataObject`-constrained (no functions at any depth).
 
@@ -1607,7 +2290,10 @@ dependently against `TParams` — unknown action, unknown/missing argument, and 
 converter arguments.
 
 ```xml
-<Execute action="Submit" id={123} result={savedId} />
+<OnRaising event="save:click">
+    <Execute action="Submit" id={rowId} saving={isSaving} savedId={savedId} />
+    <Raise event="saved" id={savedId} />
+</OnRaising>
 ```
 
 Parameter direction is expressed with TypeScript's native `readonly`:
@@ -1621,16 +2307,62 @@ Parameter direction is expressed with TypeScript's native `readonly`:
 interface SubmitParams {
   /** Row id to submit (input). */
   readonly id: number
-  /** Receives the saved id (in-out — must bind a writable state path). */
-  result: number
+  /** Set while the request runs (in-out - must bind a writable state path). */
+  saving: boolean
+  /** Receives the saved id (in-out). */
+  savedId: number
 }
 
 export class SubmitAction extends Action<SubmitParams> {
-  async Execute(params: SubmitParams): Promise<void> {
-    /* ...perform the side effect, write params.result... */
+  public async execute(params: SubmitParams): Promise<void> {
+    params.saving = true
+    params.savedId = await this.context.services.get(Api).submit(params.id)
+    params.saving = false
   }
 }
 ```
+
+`execute` reads and writes `params` as a plain object, with ordinary assignments; `<Execute>` wires it into state.
+A change anywhere under `params` is a write to state; everything else in an action is plain JavaScript, so data is
+prepared in locals and copies and reaches state when it is assigned to a parameter:
+
+- A read is the bound value as it is now, so the action sees its own writes at once and, after an `await`, those
+  made elsewhere.
+- What the action writes up to its next `await` - or its end - is written to state as one write, through each
+  parameter's binding like any write, so bindings update and handlers watching the path see it while the action still
+  runs: above, `isSaving` holds while the request is on its way. A loop writing a thousand items is one update, and
+  each part of an action after an `await` updates state as it runs.
+- An object or array read from `params` is a view of state, not the stored object. Writing a field of it
+  (`params.user.name = "Ann"`), an item (`params.rows[0] = row`) or calling a method that changes it (`push`, `splice`,
+  `sort`, ...) writes a new value at its path - each object along it copied once per write to state, so nothing
+  changes an object state holds. Spread, `Object.keys`, `JSON.stringify` and iteration read a view as plain data;
+  `structuredClone` rejects one, so hand it the raw data (`getRaw`, below).
+- A method returning items - `slice`, `filter`, `concat`, `toSorted`, ... - returns a copy of the action's own: changing
+  it, or an item in it, changes nothing in state until the copy is assigned to a parameter, as
+  `params.rows = rows` after swapping two of its items. Callbacks of `map`, `forEach`, `find` and the like receive
+  each item as a view of its path.
+- `this.getRaw(params.rows)` returns what a view shows as the plain data state holds - the action's own writes
+  included, never a copy - for work over a whole collection: a search, a sort, a sum, data handed to a library. A view
+  costs a proxy per item it reaches, the raw data what plain JavaScript does. It is typed read-only and frozen in a
+  development build; a change is made on a copy and assigned, as
+  `params.rows = this.getRaw(params.rows).toSorted(byLabel)`, and a later write through `params` copies what it
+  changes rather than changing what was returned. It is read once: after an `await`, read it again.
+- Writing a parameter bound to anything but a state path - a literal, a dictionary, a config - fails
+  (`HX_CORE_0701`); writing one the Execute was not given does nothing, which suits an optional output left unbound.
+
+`<Execute>` is a statement: it acts once, when it is built, and waits for the action, so inside a handler the
+statements after it read what it wrote, and the next handling waits as well; directly in a template the components
+after it are built once the action is done. An action that throws fails the handling, and the statements after it do
+not run; an action reporting its errors to the template writes them to a parameter. Once the application stops, a
+still running action writes nothing more and reads the values it last saw.
+
+One instance of an action serves every `<Execute>` naming it until the application stops, so runs can overlap: a run
+keeps what it needs in locals and `params`, never in fields of the action.
+
+A mutable parameter bound to a path of the template's own state counts as that state, as a `StateTarget` does, and
+the analyzer warns of a handler whose action writes what the handler handles (`HX_ANALYZER_0110`). A project's own
+component executes an action the same way by declaring the property naming it with `ActionName`: its undeclared
+properties are then checked as the action's parameters.
 
 ### PROVIDERS
 

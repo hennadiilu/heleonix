@@ -26,7 +26,7 @@ export function composeBindings(
 
   const converterContext: IConverterContext = { dictionaries, configs }
 
-  const binder = deps.clearables.add(new Binder(deps.state, evaluator))
+  const binder = new Binder(deps.state, evaluator)
 
   return { binder, configs, dictionaries, evaluator }
 }

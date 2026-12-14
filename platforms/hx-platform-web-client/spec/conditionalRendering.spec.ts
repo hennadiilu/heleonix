@@ -12,7 +12,7 @@ const form: IComponentDefinition = {
     element("span", "before"),
     {
       tag: "If",
-      properties: [{ name: "value", binding: { type: "state", value: "name" } }],
+      properties: [{ name: "value", type: "state", value: "name" }],
       children: [element("em", "hint"), element("strong", "note")],
     },
     element("span", "after"),
@@ -22,7 +22,7 @@ const form: IComponentDefinition = {
 const style: IStyleDefinition = {
   name: "Form",
   dimension: {},
-  rules: { "": { color: "red" }, "Style(for:hint)": { padding: "4px" } },
+  rules: ["", ["color", "red"], "Style(for:hint)", ["padding", "4px"]],
 }
 
 class FormComponents extends DefinitionSource<IComponentDefinition> {

@@ -65,9 +65,6 @@ function createContext(components: () => IComponentManager): IComponentContext {
       bind: () => undefined,
       unbind: () => {},
       rebind: () => {},
-      getActiveEndpoints: () => [],
-      endpointActivated: emitter,
-      endpointDeactivated: emitter,
     },
     get components(): IComponentManager {
       return components()
@@ -98,7 +95,10 @@ function createHarness(definitions: Map<string, IComponentDefinition>): Harness 
   // The manager and the context each need the other, so the manager is handed a
   // thunk resolved on first use rather than at construction.
   const manager = new ComponentManager(
-    { loadDefinition: (tag: string) => Promise.resolve(definitions.get(tag)) } as never,
+    {
+      loadDefinition: (tag: string) => Promise.resolve(definitions.get(tag)),
+      findLoadedDefinition: () => undefined,
+    } as never,
     { current: {} } as never,
     {} as never,
     new Map<string, never>([
@@ -172,6 +172,28 @@ describe("child placement", () => {
     expect(FakeElement.moves).toBe(1)
     // The same instances moved, rather than being torn down and rebuilt.
     expect(host.slots.every((slot) => before.includes(slot))).toBe(true)
+  })
+
+  it("then swaps two children far apart with two moves, leaving every child between them in place", async () => {
+    const names = ["a", "b", "c", "d", "e", "f", "g", "h"]
+    const definitions = new Map([
+      ["List", createGroup("List", names.map(createItem))],
+      ["item", itemDefinition],
+    ])
+    const { manager, host } = createHarness(definitions)
+
+    const list = await manager.build({ tag: "List", name: "List" }, undefined, undefined, host)
+
+    FakeElement.moves = 0
+
+    const swapped = ["a", "g", "c", "d", "e", "f", "b", "h"]
+
+    definitions.set("List", createGroup("List", swapped.map(createItem)))
+
+    await manager.update(list, list.usage)
+
+    expect(collectSlotNames(host)).toEqual(swapped)
+    expect(FakeElement.moves).toBe(2)
   })
 
   it("then anchors past its own owner, so a sibling group's content stays behind the insert", async () => {

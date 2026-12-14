@@ -1,0 +1,15 @@
+<Component>
+  <div name="feed" style="height: 240px; overflow-y: auto">
+    <List name="rows" items={rows} key="id" estimatedItemSize={30} overscan={2} threshold={5} loading={loadingRows}>
+      <Item:Component>
+        <div name="row" style="height: 24px">{item.title}</div>
+      </Item:Component>
+      <Loading:Component>
+        <div name="loader">{@Sandbox.loadingRows}</div>
+      </Loading:Component>
+    </List>
+  </div>
+  <OnRaising event="rows:endReached">
+    <Execute action="LoadRows" rows={rows} loading={loadingRows} />
+  </OnRaising>
+</Component>

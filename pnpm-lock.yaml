@@ -246,6 +246,12 @@ importers:
       '@vscode/web-custom-data':
         specifier: ^0.6.3
         version: 0.6.3
+      prettier:
+        specifier: ^3.8.2
+        version: 3.8.2
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.2
 
   platforms/hx-platform-web-server:
     dependencies:
@@ -363,6 +369,37 @@ importers:
       '@heleonix/hx-utils':
         specifier: workspace:*
         version: link:../../common/hx-utils
+    devDependencies:
+      '@heleonix/hx-analyzer':
+        specifier: workspace:*
+        version: link:../../compilers/hx-analyzer
+      '@heleonix/hx-compiler-components':
+        specifier: workspace:*
+        version: link:../../compilers/hx-compiler-components
+      '@heleonix/hx-compiler-configs':
+        specifier: workspace:*
+        version: link:../../compilers/hx-compiler-configs
+      '@heleonix/hx-compiler-core':
+        specifier: workspace:*
+        version: link:../../compilers/hx-compiler-core
+      '@heleonix/hx-compiler-dictionaries':
+        specifier: workspace:*
+        version: link:../../compilers/hx-compiler-dictionaries
+      '@heleonix/hx-compiler-styles':
+        specifier: workspace:*
+        version: link:../../compilers/hx-compiler-styles
+      '@heleonix/hx-compiler-themes':
+        specifier: workspace:*
+        version: link:../../compilers/hx-compiler-themes
+      '@heleonix/hx-plugin-core':
+        specifier: workspace:*
+        version: link:../../plugins/hx-plugin-core
+      prettier:
+        specifier: ^3.8.2
+        version: 3.8.2
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.2
 
   runtime/hx-router:
     dependencies:

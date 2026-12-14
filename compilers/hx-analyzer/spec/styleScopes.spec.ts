@@ -8,9 +8,17 @@ const card = {
   dimension: {},
   source: `<Component>
   <div name="head">
-    <div name="menu"><span name="item">x</span></div>
+    <Menu name="menu" />
   </div>
 </Component>`,
+}
+
+const menu = {
+  path: "/src/Menu.hxm",
+  ext: EXT_TEMPLATE,
+  name: "Menu",
+  dimension: {},
+  source: `<Component><span name="item">x</span></Component>`,
 }
 
 function createAnalyzer(
@@ -35,20 +43,65 @@ function createStyleFile(source: string): { path: string; ext: string; name: str
 }
 
 describe("Analyzer @hx-style(for:) scope validation (0006)", () => {
-  describe("given control-name and base-type scope paths", () => {
+  describe("given paths stepping a template level a segment, by name, tag or `*`", () => {
     it("then resolves them with no diagnostics", async () => {
       const result = await createAnalyzer(
         card,
-        createStyleFile(`@hx-style(for: head.menu.item) { color: red; }\n@hx-style(for: Component) { color: blue; }`),
+        menu,
+        createStyleFile(
+          [
+            "@hx-style(for: head) { color: red; }",
+            "@hx-style(for: menu.item) { color: red; }",
+            "@hx-style(for: Menu.item) { color: red; }",
+            "@hx-style(for: *) { color: blue; }",
+            "@hx-style(for: *.item) { color: blue; }",
+          ].join("\n"),
+        ),
       ).analyze()
 
       expect(result).toEqual([])
     })
   })
 
+  describe("given a name standing in a deeper template", () => {
+    it("then reports it, as a template reaches it through the control before it", async () => {
+      const result = await createAnalyzer(card, menu, createStyleFile(`@hx-style(for: item) { color: red; }`)).analyze()
+
+      expect(result).toEqual([jasmine.objectContaining({ code: "HX_ANALYZER_0006", subject: "item" })])
+    })
+  })
+
+  describe("given a name after an element", () => {
+    it("then reports it, an element adding no level", async () => {
+      const result = await createAnalyzer(
+        card,
+        menu,
+        createStyleFile(`@hx-style(for: head.menu) { color: red; }`),
+      ).analyze()
+
+      expect(result).toEqual([jasmine.objectContaining({ code: "HX_ANALYZER_0006", subject: "menu" })])
+    })
+  })
+
+  describe("given Component, which is no wildcard", () => {
+    it("then reports the unknown scope segment", async () => {
+      const result = await createAnalyzer(
+        card,
+        menu,
+        createStyleFile(`@hx-style(for: Component) { color: red; }`),
+      ).analyze()
+
+      expect(result).toEqual([jasmine.objectContaining({ code: "HX_ANALYZER_0006", subject: "Component" })])
+    })
+  })
+
   describe("given a bogus single segment", () => {
     it("then reports the unknown scope segment", async () => {
-      const result = await createAnalyzer(card, createStyleFile(`@hx-style(for: bogus) { color: red; }`)).analyze()
+      const result = await createAnalyzer(
+        card,
+        menu,
+        createStyleFile(`@hx-style(for: bogus) { color: red; }`),
+      ).analyze()
 
       expect(result).toEqual([
         jasmine.objectContaining({ code: "HX_ANALYZER_0006", subject: "bogus", file: "/src/Card.hxs" }),
@@ -58,7 +111,11 @@ describe("Analyzer @hx-style(for:) scope validation (0006)", () => {
 
   describe("given a valid prefix then a bogus segment", () => {
     it("then reports only the bogus segment", async () => {
-      const result = await createAnalyzer(card, createStyleFile(`@hx-style(for: head.nope) { color: red; }`)).analyze()
+      const result = await createAnalyzer(
+        card,
+        menu,
+        createStyleFile(`@hx-style(for: head.nope) { color: red; }`),
+      ).analyze()
 
       expect(result.filter((d) => d.code === "HX_ANALYZER_0006").map((d) => d.subject)).toEqual(["nope"])
     })
@@ -66,7 +123,7 @@ describe("Analyzer @hx-style(for:) scope validation (0006)", () => {
 
   describe("given a known component type segment", () => {
     it("then accepts it (is-a safe) even without a matching child", async () => {
-      const analyzer = createAnalyzer(card, createStyleFile(`@hx-style(for: Widget) { color: red; }`))
+      const analyzer = createAnalyzer(card, menu, createStyleFile(`@hx-style(for: Widget) { color: red; }`))
       analyzer.addMeta({ schemaVersion: 1, components: [{ name: "Widget", dimension: {} }] })
 
       expect(await analyzer.analyze()).toEqual([])
@@ -75,14 +132,14 @@ describe("Analyzer @hx-style(for:) scope validation (0006)", () => {
 
   describe("getControlNames() accessor", () => {
     it("then exposes a component's workspace control tree", async () => {
-      const analyzer = createAnalyzer(card)
+      const analyzer = createAnalyzer(card, menu)
       await analyzer.analyze()
 
       const controls = [...(analyzer.getControlNames().get("Card") ?? [])]
 
       expect(controls).toContain("head")
       expect(controls).toContain("menu")
-      expect(controls).toContain("item")
+      expect(analyzer.getControlNames().get("Menu")).toContain("item")
     })
 
     it("then includes controls delivered by dependency meta", async () => {

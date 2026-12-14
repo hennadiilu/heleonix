@@ -7,7 +7,11 @@ export interface IComponentInfo {
 
   open: boolean
 
+  // Its props and the events its contract declares.
   members: IMemberType[]
+
+  // The events it raises: those its contract declares, and those its template raises, each with its payload's fields.
+  events: IMemberType[]
 
   file?: string
 

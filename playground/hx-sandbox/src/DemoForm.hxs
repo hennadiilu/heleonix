@@ -1,0 +1,15 @@
+@keyframes pop {
+  50% { transform: scale(1.15); }
+}
+
+@keyframes flash {
+  from { background-color: #ffe58a; }
+}
+
+@hx-on-raising(event: pointBtn:click) {
+  @hx-style(for: pointBtn) { animation: pop 300ms ease-out; }
+}
+
+@hx-on-updating(property: nameEdits) {
+  @hx-style(for: editCount) { animation: flash 600ms ease-out; }
+}

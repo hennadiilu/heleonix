@@ -50,8 +50,8 @@ export class StylingLanguageService implements ILanguageService {
     return (
       completeThemeToken(doc, offset, context.themeTokens) ??
       (this.bindsComponent ? completeReference(doc, offset, context.index) : undefined) ??
+      completeQualifier(doc, offset, context, component) ??
       (this.bindsComponent ? completeProperty(doc, offset, context.components, component) : undefined) ??
-      completeQualifier(doc, offset, context.qualifiers, context.components, component, context.controlNames) ??
       []
     )
   }

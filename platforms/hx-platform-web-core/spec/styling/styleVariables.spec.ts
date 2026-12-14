@@ -1,8 +1,11 @@
+import { WebClassChanges } from "../../src/styling/WebClassChanges"
 import { WebStyleEffect } from "../../src/styling/WebStyleEffect"
 import { formatCssVariableProperty } from "../../src/styling/formatCssVariableProperty"
 import { formatCssVariableValue } from "../../src/styling/formatCssVariableValue"
 import { interpolateValue } from "../../src/styling/interpolateValue"
-import { FakeNode, FakeWebDocument, immediate } from "../webDocumentFakes"
+import { WebGatePulses } from "../../src/styling/WebGatePulses"
+import { WebGateRegistry } from "../../src/styling/WebGateRegistry"
+import { FakeNode, FakeWebDocument, createImmediateScheduler } from "../webDocumentFakes"
 
 describe("formatCssVariableProperty", () => {
   it("then spells an id as the custom property of the same name", () => {
@@ -50,7 +53,14 @@ describe("WebStyleEffect variables", () => {
   function createRoot(): { root: FakeNode; effect: WebStyleEffect<FakeNode> } {
     const root = new FakeNode("div")
 
-    return { root, effect: new WebStyleEffect(new FakeWebDocument(), [root], immediate) }
+    const document = new FakeWebDocument()
+    const scheduler = createImmediateScheduler()
+    const pulses = new WebGatePulses(document, scheduler, new WebGateRegistry())
+
+    return {
+      root,
+      effect: new WebStyleEffect(document, [root], scheduler, pulses, new WebClassChanges(document, scheduler)),
+    }
   }
 
   it("then sets a text variable as a quoted CSS string", () => {

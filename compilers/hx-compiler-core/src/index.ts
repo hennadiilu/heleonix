@@ -2,6 +2,8 @@ export * from "./XmlCompiler"
 export * from "./JsoncCompiler"
 export * from "./BlockCompiler"
 export * from "./ICompilerOptions"
+export * from "./INodeLocation"
+export * from "./ISourceSpan"
 
 export * from "./xml/XmlParser"
 export * from "./xml/parseXml"

@@ -240,19 +240,35 @@
           "include": "#comments"
         },
         {
-          "match": "([A-Za-z_][\\w-]*)\\s*(:)",
-          "captures": {
+          "begin": "([A-Za-z_][\\w-]*)\\s*(:)",
+          "end": "(?=[,)])",
+          "beginCaptures": {
             "1": {
               "name": "variable.parameter.argument.hxs"
             },
             "2": {
               "name": "punctuation.separator.key-value.hxs"
             }
-          }
+          },
+          "patterns": [
+            {
+              "include": "#argumentValue"
+            }
+          ]
         },
         {
           "match": ",",
           "name": "punctuation.separator.arguments.hxs"
+        },
+        {
+          "include": "#argumentValue"
+        }
+      ]
+    },
+    "argumentValue": {
+      "patterns": [
+        {
+          "include": "#comments"
         },
         {
           "include": "#interpolation"
@@ -276,7 +292,7 @@
           ]
         },
         {
-          "match": "[A-Za-z_][\\w.-]*",
+          "match": "[A-Za-z_][\\w.:-]*",
           "name": "string.unquoted.argument.hxs"
         }
       ]

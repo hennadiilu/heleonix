@@ -9,7 +9,9 @@ import {
 } from "@heleonix/hx-language"
 import { CompletionItem, CompletionItemKind, Position } from "vscode-languageserver"
 import { TextDocument } from "vscode-languageserver-textdocument"
-import { DefinitionIndex } from "../../index/DefinitionIndex"
+import type { ILanguageContext } from "../ILanguageContext"
+import { collectStateProperties } from "../component/collectStateProperties"
+import { indexByName } from "../component/componentInfoLookup"
 import { createCompletionItem } from "../../lsp/createCompletionItem"
 import { createReplaceRange } from "../../lsp/createReplaceRange"
 import { extractDefinitionName } from "../jsonc/extractDefinitionName"
@@ -19,7 +21,7 @@ const WORD_TAIL = new RegExp(`${IDENTIFIER_PART}*$`)
 export function completeParameter(
   doc: TextDocument,
   position: Position,
-  index: DefinitionIndex,
+  context: ILanguageContext,
 ): CompletionItem[] | undefined {
   const offset = doc.offsetAt(position)
   const text = doc.getText()
@@ -54,7 +56,8 @@ export function completeParameter(
     return undefined
   }
 
-  const referrers = index.getEntryReferrers("dictionary", extractDefinitionName(doc.uri), entry.key)
+  const referrers = context.index.getEntryReferrers("dictionary", extractDefinitionName(doc.uri), entry.key)
+  const registry = indexByName(context.components)
   const tail = WORD_TAIL.exec(before)?.[0] ?? ""
   const range = createReplaceRange(doc, offset, tail.length)
   const colon = typed.indexOf(COMPONENT_PROPERTY_SEPARATOR)
@@ -64,8 +67,8 @@ export function completeParameter(
     const properties = new Set<string>()
 
     for (const component of referrers) {
-      for (const tag of index.getControlTags(component, control)) {
-        for (const property of index.getComponentProperties(tag)) {
+      for (const tag of context.controls.get(component)?.get(control) ?? []) {
+        for (const property of collectStateProperties(tag, context.scopes, registry)) {
           properties.add(property)
         }
       }
@@ -78,11 +81,11 @@ export function completeParameter(
   const controls = new Set<string>()
 
   for (const component of referrers) {
-    for (const property of index.getComponentProperties(component)) {
+    for (const property of collectStateProperties(component, context.scopes, registry)) {
       properties.add(property)
     }
 
-    for (const control of index.getControlNames(component)) {
+    for (const control of context.controls.get(component)?.keys() ?? []) {
       controls.add(control)
     }
   }
